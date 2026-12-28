@@ -1,0 +1,10 @@
+﻿PACKAGE CHECK · 页间书局 印次基线 × 增量勘误（pid 19720）
+parts: task  workspace/yebooks  solution  verifier
+task files: 6
+workspace/yebooks files: 47
+solution files: 2
+verifier pytest modules: 4  playwright specs: 4
+verification evidence files: 24
+seed counts: books=3 printings=6 lockedPrintings=2 errata=18 users=4 categories=3
+seed errata (18): 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18
+PACKAGE CHECK PASS

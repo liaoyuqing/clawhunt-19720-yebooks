@@ -1,0 +1,33 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r1_errata.py::test_accept_and_reject_flow -q --no-header -p no:cacheprovider
+# elapsed=13.6s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+_________________________ test_accept_and_reject_flow _________________________
+
+make_server = <function make_server.<locals>._make at 0x000002AE8375A020>
+
+    def test_accept_and_reject_flow(make_server):
+        server = make_server("hidden")
+        client = server.client()
+        try:
+            login(client, "editor2")
+            accepted = client.post("/api/errata/305/accept")
+            assert accepted.status_code == 200, accepted.text
+            assert accepted.json()["status"] == "accepted"
+            assert accepted.json()["reviewedBy"] == "editor2"
+            assert accepted.json()["reviewedAt"]
+            assert accepted.json()["rejectReason"] is None
+            again = client.post("/api/errata/305/accept")
+            assert again.status_code == 409 and detail_code(again) == "invalid_transition"
+            reject_after_accept = client.post("/api/errata/305/reject", json={"reason": "迟到的拒绝"})
+            assert reject_after_accept.status_code == 409 and detail_code(reject_after_accept) == "invalid_transition"
+            rejected = client.post("/api/errata/307/reject", json={"reason": "  依据原稿，表述不改  "})
+            assert rejected.status_code == 200, rejected.text
+            assert rejected.json()["status"] == "rejected"
+>           assert rejected.json()["rejectReason"] == "依据原稿，表述不改"
+E           AssertionError: assert None == '依据原稿，表述不改'
+
+tests\test_r1_errata.py:184: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r1_errata.py::test_accept_and_reject_flow - AssertionError:...

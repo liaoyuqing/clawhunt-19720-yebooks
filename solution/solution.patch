@@ -1,0 +1,1923 @@
+diff --git a/backend/app/database.py b/backend/app/database.py
+index 6a710d5..a4d4655 100644
+--- a/backend/app/database.py
++++ b/backend/app/database.py
+@@ -1,7 +1,7 @@
+ import os
+ from pathlib import Path
+ 
+-from sqlalchemy import create_engine
++from sqlalchemy import create_engine, event
+ from sqlalchemy.orm import DeclarativeBase, sessionmaker
+ 
+ BACKEND_DIR = Path(__file__).resolve().parent.parent
+@@ -25,6 +25,21 @@ engine = create_engine(database_url(), connect_args={"check_same_thread": False,
+ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+ 
+ 
++@event.listens_for(engine, "connect")
++def _configure_sqlite(dbapi_connection, _connection_record) -> None:
++    dbapi_connection.isolation_level = None
++    cursor = dbapi_connection.cursor()
++    cursor.execute("PRAGMA journal_mode=WAL")
++    cursor.execute("PRAGMA busy_timeout=15000")
++    cursor.execute("PRAGMA foreign_keys=ON")
++    cursor.close()
++
++
++@event.listens_for(engine, "begin")
++def _begin_immediate(conn) -> None:
++    conn.exec_driver_sql("BEGIN IMMEDIATE")
++
++
+ class Base(DeclarativeBase):
+     pass
+ 
+diff --git a/backend/app/errors.py b/backend/app/errors.py
+new file mode 100644
+index 0000000..e558426
+--- /dev/null
++++ b/backend/app/errors.py
+@@ -0,0 +1,7 @@
++from fastapi import HTTPException
++
++
++def api_error(status: int, code: str, **extra) -> HTTPException:
++    detail = {"code": code}
++    detail.update(extra)
++    return HTTPException(status_code=status, detail=detail)
+diff --git a/backend/app/main.py b/backend/app/main.py
+index 1a4850e..ddcde1a 100644
+--- a/backend/app/main.py
++++ b/backend/app/main.py
+@@ -1,8 +1,8 @@
+ from fastapi import FastAPI
+ 
+-from .routers import auth, books, categories, exports, printings
++from .routers import auth, books, categories, errata, exports, history, printings, reprints
+ 
+-app = FastAPI(title="页间书局 出版后台 API", version="1.0.0")
++app = FastAPI(title="页间书局 出版后台 API", version="1.1.0")
+ 
+ 
+ @app.get("/api/health")
+@@ -15,3 +15,9 @@ app.include_router(categories.router)
+ app.include_router(books.router)
+ app.include_router(printings.router)
+ app.include_router(exports.router)
++app.include_router(errata.book_router)
++app.include_router(errata.router)
++app.include_router(reprints.book_router)
++app.include_router(reprints.router)
++app.include_router(reprints.lock_router)
++app.include_router(history.router)
+diff --git a/backend/app/models.py b/backend/app/models.py
+index 8150755..014514c 100644
+--- a/backend/app/models.py
++++ b/backend/app/models.py
+@@ -1,4 +1,4 @@
+-from sqlalchemy import ForeignKey, Integer, String, Text
++from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
+ from sqlalchemy.orm import Mapped, mapped_column, relationship
+ 
+ from .database import Base
+@@ -60,6 +60,8 @@ class Printing(Base):
+     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+     locked_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
++    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
++    base_printing_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+ 
+     book: Mapped[Book] = relationship(back_populates="printings")
+ 
+@@ -83,3 +85,27 @@ class Erratum(Base):
+     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+     applied_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+     applied_in_printing_id: Mapped[int | None] = mapped_column(ForeignKey("printings.id"), nullable=True)
++
++
++class IdempotencyRecord(Base):
++    __tablename__ = "idempotency_records"
++    __table_args__ = (UniqueConstraint("printing_id", "key", name="uq_idempotency_printing_key"),)
++
++    id: Mapped[int] = mapped_column(Integer, primary_key=True)
++    printing_id: Mapped[int] = mapped_column(ForeignKey("printings.id"), nullable=False)
++    key: Mapped[str] = mapped_column(String(128), nullable=False)
++    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
++    response_status: Mapped[int] = mapped_column(Integer, nullable=False)
++    response_body: Mapped[str] = mapped_column(Text, nullable=False)
++    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
++
++class LockAudit(Base):
++    __tablename__ = "lock_audit"
++
++    id: Mapped[int] = mapped_column(Integer, primary_key=True)
++    printing_id: Mapped[int] = mapped_column(ForeignKey("printings.id"), nullable=False)
++    version_at_lock: Mapped[int] = mapped_column(Integer, nullable=False)
++    applied_count: Mapped[int] = mapped_column(Integer, nullable=False)
++    locked_by: Mapped[str] = mapped_column(String(64), nullable=False)
++    locked_at: Mapped[str] = mapped_column(String(40), nullable=False)
++
+diff --git a/backend/app/routers/errata.py b/backend/app/routers/errata.py
+new file mode 100644
+index 0000000..26548b5
+--- /dev/null
++++ b/backend/app/routers/errata.py
+@@ -0,0 +1,172 @@
++from typing import Literal
++
++from fastapi import APIRouter, Depends, Query
++from pydantic import BaseModel, Field, field_validator
++from sqlalchemy import func, select, update
++from sqlalchemy.orm import Session
++
++from ..database import get_db
++from ..deps import get_current_user, require_roles
++from ..errors import api_error
++from ..models import Book, Erratum, User
++from ..pagination import clamp_page_size
++from ..serializers import errata_to_dict
++from ..security import utc_now
++
++book_router = APIRouter(prefix="/api/books", tags=["errata"])
++router = APIRouter(prefix="/api/errata", tags=["errata"])
++
++ERRATA_CATEGORIES = ("typo", "fact", "layout", "other")
++
++
++class ErrataCreate(BaseModel):
++    pageNo: int = Field(ge=1, le=100000)
++    lineNo: int = Field(ge=1, le=100000)
++    oldText: str = Field(min_length=1, max_length=2000)
++    newText: str = Field(min_length=1, max_length=2000)
++    category: Literal["typo", "fact", "layout", "other"]
++    note: str = Field(default="", max_length=2000)
++
++    @field_validator("oldText", "newText")
++    @classmethod
++    def not_blank(cls, value: str) -> str:
++        if not value.strip():
++            raise ValueError("must not be blank")
++        return value
++
++
++class ErrataReject(BaseModel):
++    reason: str = Field(min_length=1, max_length=500)
++
++    @field_validator("reason")
++    @classmethod
++    def not_blank(cls, value: str) -> str:
++        cleaned = value.strip()
++        if not cleaned:
++            raise ValueError("reason must not be blank")
++        return cleaned
++
++
++def _book_or_404(db: Session, book_id: int) -> Book:
++    book = db.get(Book, book_id)
++    if book is None:
++        raise api_error(404, "book_not_found")
++    return book
++
++
++def _errata_or_404(db: Session, errata_id: int) -> Erratum:
++    erratum = db.get(Erratum, errata_id)
++    if erratum is None:
++        raise api_error(404, "errata_not_found")
++    return erratum
++
++
++@book_router.post("/{book_id}/errata", status_code=201)
++def create_errata(
++    book_id: int,
++    payload: ErrataCreate,
++    db: Session = Depends(get_db),
++    user: User = Depends(require_roles("editor")),
++):
++    _book_or_404(db, book_id)
++    erratum = Erratum(
++        book_id=book_id,
++        page_no=payload.pageNo,
++        line_no=payload.lineNo,
++        old_text=payload.oldText,
++        new_text=payload.newText,
++        category=payload.category,
++        note=payload.note or "",
++        status="pending",
++        created_by=user.username,
++        created_at=utc_now(),
++    )
++    db.add(erratum)
++    db.commit()
++    db.refresh(erratum)
++    return errata_to_dict(erratum)
++
++
++@book_router.get("/{book_id}/errata")
++def list_errata(
++    book_id: int,
++    status: Literal["pending", "accepted", "rejected"] | None = Query(default=None),
++    category: Literal["typo", "fact", "layout", "other"] | None = Query(default=None),
++    pageNo: int | None = Query(default=None, ge=1),
++    page: int = Query(default=1, ge=1),
++    pageSize: int = Query(default=20, ge=1),
++    db: Session = Depends(get_db),
++    user: User = Depends(get_current_user),
++):
++    _book_or_404(db, book_id)
++    size = clamp_page_size(pageSize)
++    conditions = [Erratum.book_id == book_id]
++    if status:
++        conditions.append(Erratum.status == status)
++    if category:
++        conditions.append(Erratum.category == category)
++    if pageNo is not None:
++        conditions.append(Erratum.page_no == pageNo)
++    total = db.scalar(select(func.count()).select_from(Erratum).where(*conditions)) or 0
++    rows = db.scalars(
++        select(Erratum)
++        .where(*conditions)
++        .order_by(Erratum.page_no, Erratum.line_no, Erratum.id)
++        .offset((page - 1) * size)
++        .limit(size)
++    ).all()
++    counts = {key: 0 for key in ("pending", "accepted", "rejected")}
++    for key, value in db.execute(
++        select(Erratum.status, func.count()).where(Erratum.book_id == book_id).group_by(Erratum.status)
++    ).all():
++        counts[key] = value
++    return {
++        "items": [errata_to_dict(row) for row in rows],
++        "total": total,
++        "page": page,
++        "pageSize": size,
++        "counts": counts,
++    }
++
++
++@router.post("/{errata_id}/accept")
++def accept_errata(
++    errata_id: int,
++    db: Session = Depends(get_db),
++    user: User = Depends(require_roles("editor")),
++):
++    _errata_or_404(db, errata_id)
++    now = utc_now()
++    result = db.execute(
++        update(Erratum)
++        .where(Erratum.id == errata_id, Erratum.status == "pending")
++        .values(status="accepted", reject_reason=None, reviewed_by=user.username, reviewed_at=now)
++    )
++    if result.rowcount != 1:
++        db.rollback()
++        raise api_error(409, "invalid_transition")
++    db.commit()
++    db.expire_all()
++    return errata_to_dict(_errata_or_404(db, errata_id))
++
++
++@router.post("/{errata_id}/reject")
++def reject_errata(
++    errata_id: int,
++    payload: ErrataReject,
++    db: Session = Depends(get_db),
++    user: User = Depends(require_roles("editor")),
++):
++    _errata_or_404(db, errata_id)
++    now = utc_now()
++    result = db.execute(
++        update(Erratum)
++        .where(Erratum.id == errata_id, Erratum.status == "pending")
++        .values(status="rejected", reject_reason=payload.reason, reviewed_by=user.username, reviewed_at=now)
++    )
++    if result.rowcount != 1:
++        db.rollback()
++        raise api_error(409, "invalid_transition")
++    db.commit()
++    db.expire_all()
++    return errata_to_dict(_errata_or_404(db, errata_id))
+diff --git a/backend/app/routers/history.py b/backend/app/routers/history.py
+new file mode 100644
+index 0000000..2a1c0b8
+--- /dev/null
++++ b/backend/app/routers/history.py
+@@ -0,0 +1,48 @@
++from fastapi import APIRouter, Depends
++from sqlalchemy import select
++from sqlalchemy.orm import Session, joinedload
++
++from ..database import get_db
++from ..deps import get_current_user
++from ..errors import api_error
++from ..models import Book, Erratum, Printing, User
++from ..serializers import book_to_dict, errata_to_dict, printing_to_dict
++
++router = APIRouter(prefix="/api/books", tags=["history"])
++
++
++@router.get("/{book_id}/history")
++def book_history(
++    book_id: int,
++    db: Session = Depends(get_db),
++    user: User = Depends(get_current_user),
++):
++    book = db.scalars(select(Book).options(joinedload(Book.category)).where(Book.id == book_id)).unique().first()
++    if book is None:
++        raise api_error(404, "book_not_found")
++    printings = db.scalars(
++        select(Printing)
++        .where(Printing.book_id == book_id)
++        .order_by(Printing.printing_no.desc(), Printing.id.desc())
++    ).all()
++    applied = db.scalars(
++        select(Erratum)
++        .where(Erratum.book_id == book_id, Erratum.applied_in_printing_id.is_not(None))
++        .order_by(Erratum.page_no, Erratum.line_no, Erratum.id)
++    ).all()
++    by_printing: dict[int, list] = {}
++    for row in applied:
++        by_printing.setdefault(row.applied_in_printing_id, []).append(errata_to_dict(row))
++    rejected = db.scalars(
++        select(Erratum)
++        .where(Erratum.book_id == book_id, Erratum.status == "rejected")
++        .order_by(Erratum.page_no, Erratum.line_no, Erratum.id)
++    ).all()
++    return {
++        "book": book_to_dict(book),
++        "printings": [
++            {**printing_to_dict(printing), "errata": by_printing.get(printing.id, [])}
++            for printing in printings
++        ],
++        "rejected": [errata_to_dict(row) for row in rejected],
++    }
+diff --git a/backend/app/routers/reprints.py b/backend/app/routers/reprints.py
+new file mode 100644
+index 0000000..2bf9b20
+--- /dev/null
++++ b/backend/app/routers/reprints.py
+@@ -0,0 +1,351 @@
++import hashlib
++import json
++from datetime import datetime, timezone
++from typing import Literal
++
++from fastapi import APIRouter, Depends, Header, Query
++from pydantic import BaseModel, Field, field_validator
++from sqlalchemy import func, select, update
++from sqlalchemy.orm import Session
++
++from ..database import get_db
++from ..deps import get_current_user, require_roles
++from ..errors import api_error
++from ..models import Book, Erratum, IdempotencyRecord, LockAudit, Printing, User
++from ..pagination import clamp_page_size
++from ..serializers import errata_to_dict, printing_to_dict
++from ..security import utc_now
++
++book_router = APIRouter(prefix="/api/books", tags=["reprints"])
++router = APIRouter(prefix="/api/reprints", tags=["reprints"])
++lock_router = APIRouter(prefix="/api/printings", tags=["reprints"])
++
++
++def _iso_now() -> str:
++    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
++
++
++class ReprintCreate(BaseModel):
++    pass
++
++
++class ApplyRequest(BaseModel):
++    errataIds: list[int] = Field(min_length=1, max_length=200)
++    version: int = Field(ge=1)
++
++    @field_validator("errataIds")
++    @classmethod
++    def unique_ids(cls, value: list[int]) -> list[int]:
++        if len(set(value)) != len(value):
++            raise ValueError("errataIds must be unique")
++        if any(item <= 0 for item in value):
++            raise ValueError("errataIds must be positive")
++        return value
++
++
++class LockRequest(BaseModel):
++    version: int = Field(ge=1)
++
++
++def _request_hash(printing_id: int, version: int, errata_ids: list[int]) -> str:
++    canonical = json.dumps(
++        {"printingId": printing_id, "version": version, "errataIds": sorted(errata_ids)},
++        separators=(",", ":"),
++        sort_keys=True,
++    )
++    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
++
++
++def _printing_or_404(db: Session, printing_id: int) -> Printing:
++    printing = db.get(Printing, printing_id)
++    if printing is None:
++        raise api_error(404, "printing_not_found")
++    return printing
++
++
++def _previous_printing(db: Session, printing: Printing) -> Printing | None:
++    if printing.base_printing_id is not None:
++        base = db.get(Printing, printing.base_printing_id)
++        if base is not None:
++            return base
++    candidates = db.scalars(
++        select(Printing)
++        .where(Printing.book_id == printing.book_id, Printing.id != printing.id, Printing.printing_no < printing.printing_no)
++        .order_by(Printing.printing_no.desc(), Printing.id.desc())
++        .limit(1)
++    ).all()
++    return candidates[0] if candidates else None
++
++
++def _book_counts(db: Session, book_id: int) -> dict:
++    counts = {"pending": 0, "accepted": 0, "rejected": 0}
++    for key, value in db.execute(
++        select(Erratum.status, func.count()).where(Erratum.book_id == book_id).group_by(Erratum.status)
++    ).all():
++        counts[key] = value
++    return counts
++
++
++def _applied_count(db: Session, printing_id: int) -> int:
++    return db.scalar(select(func.count()).select_from(Erratum).where(Erratum.applied_in_printing_id == printing_id)) or 0
++
++
++@book_router.post("/{book_id}/reprints", status_code=201)
++def create_reprint(
++    book_id: int,
++    db: Session = Depends(get_db),
++    user: User = Depends(require_roles("chief")),
++):
++    book = db.get(Book, book_id)
++    if book is None:
++        raise api_error(404, "book_not_found")
++    latest = db.scalars(
++        select(Printing)
++        .where(Printing.book_id == book_id)
++        .order_by(Printing.printing_no.desc(), Printing.id.desc())
++        .limit(1)
++    ).first()
++    if latest is None:
++        raise api_error(409, "no_printing")
++    reprint = Printing(
++        book_id=book_id,
++        printing_no=latest.printing_no + 1,
++        pages=latest.pages,
++        trim_size=latest.trim_size,
++        paper=latest.paper,
++        status="draft",
++        locked_at=None,
++        created_at=utc_now(),
++        version=1,
++        base_printing_id=latest.id,
++    )
++    db.add(reprint)
++    db.commit()
++    db.refresh(reprint)
++    return printing_to_dict(reprint)
++
++
++@router.get("/{printing_id}")
++def reprint_detail(
++    printing_id: int,
++    db: Session = Depends(get_db),
++    user: User = Depends(get_current_user),
++):
++    printing = _printing_or_404(db, printing_id)
++    book = db.get(Book, printing.book_id)
++    previous = _previous_printing(db, printing)
++    counts = _book_counts(db, printing.book_id)
++    applied_in_previous = _applied_count(db, previous.id) if previous is not None else 0
++    applied_in_draft = _applied_count(db, printing.id)
++    unapplied = db.scalar(
++        select(func.count())
++        .select_from(Erratum)
++        .where(Erratum.book_id == printing.book_id, Erratum.status == "accepted", Erratum.applied_in_printing_id.is_(None))
++    ) or 0
++    applied_rows = db.scalars(
++        select(Erratum)
++        .where(Erratum.applied_in_printing_id == printing.id)
++        .order_by(Erratum.page_no, Erratum.line_no, Erratum.id)
++    ).all()
++    return {
++        "printing": printing_to_dict(printing),
++        "book": {"id": book.id, "title": book.title} if book is not None else None,
++        "locked": printing.status == "locked",
++        "previous": (
++            {"printingId": previous.id, "printingNo": previous.printing_no, "status": previous.status, "lockedAt": previous.locked_at}
++            if previous is not None
++            else None
++        ),
++        "stats": {
++            "appliedInPrevious": applied_in_previous,
++            "appliedInDraft": applied_in_draft,
++            "pending": unapplied,
++            "rejected": counts["rejected"],
++        },
++        "applied": [errata_to_dict(row) for row in applied_rows],
++    }
++
++
++@router.get("/{printing_id}/candidates")
++def reprint_candidates(
++    printing_id: int,
++    category: Literal["typo", "fact", "layout", "other"] | None = Query(default=None),
++    pageNo: int | None = Query(default=None, ge=1),
++    page: int = Query(default=1, ge=1),
++    pageSize: int = Query(default=20, ge=1),
++    db: Session = Depends(get_db),
++    user: User = Depends(get_current_user),
++):
++    printing = _printing_or_404(db, printing_id)
++    size = clamp_page_size(pageSize)
++    conditions = [Erratum.book_id == printing.book_id, Erratum.status == "accepted", Erratum.applied_in_printing_id.is_(None)]
++    if category:
++        conditions.append(Erratum.category == category)
++    if pageNo is not None:
++        conditions.append(Erratum.page_no == pageNo)
++    total = db.scalar(select(func.count()).select_from(Erratum).where(*conditions)) or 0
++    rows = db.scalars(
++        select(Erratum)
++        .where(*conditions)
++        .order_by(Erratum.page_no, Erratum.line_no, Erratum.id)
++        .offset((page - 1) * size)
++        .limit(size)
++    ).all()
++    return {
++        "items": [errata_to_dict(row) for row in rows],
++        "total": total,
++        "page": page,
++        "pageSize": size,
++    }
++
++
++@router.post("/{printing_id}/apply")
++def apply_errata(
++    printing_id: int,
++    payload: ApplyRequest,
++    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
++    db: Session = Depends(get_db),
++    user: User = Depends(require_roles("editor")),
++):
++    if idempotency_key is None or not idempotency_key.strip():
++        raise api_error(400, "idempotency_key_required")
++    if len(idempotency_key) > 128:
++        raise api_error(400, "idempotency_key_too_long")
++    key = idempotency_key.strip()
++    try:
++        printing = _printing_or_404(db, printing_id)
++        request_hash = _request_hash(printing_id, payload.version, payload.errataIds)
++        existing = db.scalars(
++            select(IdempotencyRecord).where(
++                IdempotencyRecord.printing_id == printing_id,
++                IdempotencyRecord.key == key,
++            )
++        ).first()
++        if existing is not None:
++            if existing.request_hash != request_hash:
++                raise api_error(409, "idempotency_conflict")
++            return json.loads(existing.response_body)
++        if printing.status == "locked":
++            raise api_error(409, "printing_locked")
++        if printing.version != payload.version:
++            raise api_error(409, "version_conflict", currentVersion=printing.version)
++        rows = db.scalars(select(Erratum).where(Erratum.id.in_(payload.errataIds))).all()
++        by_id = {row.id: row for row in rows}
++        offending = [
++            erratum_id
++            for erratum_id in payload.errataIds
++            if erratum_id not in by_id
++            or by_id[erratum_id].book_id != printing.book_id
++            or by_id[erratum_id].status != "accepted"
++            or by_id[erratum_id].applied_in_printing_id is not None
++        ]
++        if offending:
++            raise api_error(409, "errata_not_applicable", errataIds=offending)
++        now = _iso_now()
++        new_version = payload.version + 1
++        printing_no = printing.printing_no
++        result = db.execute(
++            update(Erratum)
++            .where(
++                Erratum.id.in_(payload.errataIds),
++                Erratum.book_id == printing.book_id,
++                Erratum.status == "accepted",
++                Erratum.applied_in_printing_id.is_(None),
++            )
++            .values(applied_at=now, applied_in_printing_id=printing.id)
++        )
++        if result.rowcount != len(payload.errataIds):
++            db.rollback()
++            raise api_error(409, "errata_not_applicable", errataIds=payload.errataIds)
++        updated = db.execute(
++            update(Printing)
++            .where(Printing.id == printing.id, Printing.status == "draft", Printing.version == payload.version)
++            .values(version=new_version)
++        )
++        if updated.rowcount != 1:
++            db.rollback()
++            fresh = db.get(Printing, printing_id)
++            raise api_error(409, "version_conflict", currentVersion=fresh.version if fresh is not None else payload.version)
++        db.flush()
++        db.expire_all()
++        applied_rows = db.scalars(
++            select(Erratum)
++            .where(Erratum.id.in_(payload.errataIds))
++            .order_by(Erratum.page_no, Erratum.line_no, Erratum.id)
++        ).all()
++        body = {
++            "printingId": printing_id,
++            "printingNo": printing_no,
++            "version": new_version,
++            "appliedCount": len(payload.errataIds),
++            "applied": [errata_to_dict(row) for row in applied_rows],
++            "appliedAt": now,
++        }
++        db.add(IdempotencyRecord(
++            printing_id=printing_id,
++            key=key,
++            request_hash=request_hash,
++            response_status=200,
++            response_body=json.dumps(body, ensure_ascii=False),
++            created_at=utc_now(),
++        ))
++        db.commit()
++        return body
++    except Exception:
++        db.rollback()
++        raise
++
++
++@lock_router.post("/{printing_id}/lock")
++def lock_printing(
++    printing_id: int,
++    payload: LockRequest,
++    db: Session = Depends(get_db),
++    user: User = Depends(require_roles("chief")),
++):
++    try:
++        printing = _printing_or_404(db, printing_id)
++        if printing.status == "locked":
++            raise api_error(409, "already_locked")
++        if printing.version != payload.version:
++            raise api_error(409, "version_conflict", currentVersion=printing.version)
++        duplicate = db.scalars(
++            select(Printing).where(
++                Printing.book_id == printing.book_id,
++                Printing.printing_no == printing.printing_no,
++                Printing.id != printing.id,
++            )
++        ).first()
++        if duplicate is not None:
++            raise api_error(409, "duplicate_printing_number", conflictingPrintingId=duplicate.id)
++        inconsistent = db.scalar(
++            select(func.count())
++            .select_from(Erratum)
++            .where(Erratum.applied_in_printing_id == printing.id, Erratum.status != "accepted")
++        ) or 0
++        if inconsistent:
++            raise api_error(409, "invalid_state")
++        now = _iso_now()
++        result = db.execute(
++            update(Printing)
++            .where(Printing.id == printing.id, Printing.status == "draft", Printing.version == payload.version)
++            .values(status="locked", locked_at=now, version=printing.version + 1)
++        )
++        if result.rowcount != 1:
++            db.rollback()
++            fresh = db.get(Printing, printing_id)
++            raise api_error(409, "version_conflict", currentVersion=fresh.version if fresh is not None else payload.version)
++        applied_count = _applied_count(db, printing.id)
++        db.add(LockAudit(
++            printing_id=printing.id,
++            version_at_lock=printing.version + 1,
++            applied_count=applied_count,
++            locked_by=user.username,
++            locked_at=now,
++        ))
++        db.commit()
++        db.refresh(printing)
++        return printing_to_dict(printing)
++    except Exception:
++        db.rollback()
++        raise
+\ No newline at end of file
+diff --git a/backend/app/seed_cli.py b/backend/app/seed_cli.py
+index 9b1982a..528c60f 100644
+--- a/backend/app/seed_cli.py
++++ b/backend/app/seed_cli.py
+@@ -64,8 +64,10 @@ def seed(data: dict, reset: bool) -> dict:
+                 category_id=categories_by_name[item["category"]].id,
+                 created_at=item["createdAt"],
+             ))
++        session.flush()
++        printing_rows = []
+         for item in data.get("printings", []):
+-            session.add(Printing(
++            row = Printing(
+                 id=item.get("id"),
+                 book_id=item["bookId"],
+                 printing_no=item["printingNo"],
+@@ -75,7 +77,16 @@ def seed(data: dict, reset: bool) -> dict:
+                 status=item["status"],
+                 locked_at=item.get("lockedAt"),
+                 created_at=item["createdAt"],
+-            ))
++                version=item.get("version", 1),
++                base_printing_id=None,
++            )
++            session.add(row)
++            printing_rows.append((row, item))
++        session.flush()
++        for row, item in printing_rows:
++            if item.get("basePrintingId") is not None:
++                row.base_printing_id = item["basePrintingId"]
++        session.flush()
+         for item in data.get("errata", []):
+             session.add(Erratum(
+                 id=item.get("id"),
+diff --git a/backend/app/serializers.py b/backend/app/serializers.py
+index 6e32bac..6b5bae7 100644
+--- a/backend/app/serializers.py
++++ b/backend/app/serializers.py
+@@ -29,4 +29,27 @@ def printing_to_dict(printing) -> dict:
+         "status": printing.status,
+         "lockedAt": printing.locked_at,
+         "createdAt": printing.created_at,
++        "version": printing.version,
++        "basePrintingId": printing.base_printing_id,
++    }
++
++
++def errata_to_dict(erratum) -> dict:
++    return {
++        "id": erratum.id,
++        "bookId": erratum.book_id,
++        "pageNo": erratum.page_no,
++        "lineNo": erratum.line_no,
++        "oldText": erratum.old_text,
++        "newText": erratum.new_text,
++        "category": erratum.category,
++        "note": erratum.note,
++        "status": erratum.status,
++        "rejectReason": erratum.reject_reason,
++        "createdBy": erratum.created_by,
++        "reviewedBy": erratum.reviewed_by,
++        "reviewedAt": erratum.reviewed_at,
++        "createdAt": erratum.created_at,
++        "appliedAt": erratum.applied_at,
++        "appliedInPrintingId": erratum.applied_in_printing_id,
+     }
+diff --git a/backend/migrations/versions/0002_reprints.py b/backend/migrations/versions/0002_reprints.py
+new file mode 100644
+index 0000000..08c8570
+--- /dev/null
++++ b/backend/migrations/versions/0002_reprints.py
+@@ -0,0 +1,51 @@
++"""reprints, idempotency and lock audit
++
++Revision ID: 0002_reprints
++Revises: 0001_initial
++Create Date: 2025-12-02 00:00:00
++"""
++from alembic import op
++import sqlalchemy as sa
++
++revision = "0002_reprints"
++down_revision = "0001_initial"
++branch_labels = None
++depends_on = None
++
++
++def upgrade() -> None:
++    op.add_column("printings", sa.Column("version", sa.Integer(), nullable=False, server_default="1"))
++    op.add_column("printings", sa.Column("base_printing_id", sa.Integer(), nullable=True))
++    op.create_table(
++        "idempotency_records",
++        sa.Column("id", sa.Integer(), nullable=False),
++        sa.Column("printing_id", sa.Integer(), nullable=False),
++        sa.Column("key", sa.String(length=128), nullable=False),
++        sa.Column("request_hash", sa.String(length=64), nullable=False),
++        sa.Column("response_status", sa.Integer(), nullable=False),
++        sa.Column("response_body", sa.Text(), nullable=False),
++        sa.Column("created_at", sa.String(length=40), nullable=False),
++        sa.ForeignKeyConstraint(["printing_id"], ["printings.id"]),
++        sa.PrimaryKeyConstraint("id"),
++        sa.UniqueConstraint("printing_id", "key", name="uq_idempotency_printing_key"),
++    )
++    op.create_table(
++        "lock_audit",
++        sa.Column("id", sa.Integer(), nullable=False),
++        sa.Column("printing_id", sa.Integer(), nullable=False),
++        sa.Column("version_at_lock", sa.Integer(), nullable=False),
++        sa.Column("applied_count", sa.Integer(), nullable=False),
++        sa.Column("locked_by", sa.String(length=64), nullable=False),
++        sa.Column("locked_at", sa.String(length=40), nullable=False),
++        sa.ForeignKeyConstraint(["printing_id"], ["printings.id"]),
++        sa.PrimaryKeyConstraint("id"),
++    )
++
++
++def downgrade() -> None:
++    op.drop_table("lock_audit")
++    op.drop_table("idempotency_records")
++    with op.batch_alter_table("printings") as batch:
++        batch.drop_column("base_printing_id")
++        batch.drop_column("version")
++
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index bc1214b..cd44b97 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -4,8 +4,13 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate } from "react
+ import { AuthProvider, ROLE_LABELS, useAuth } from "./auth";
+ import BookDetailPage from "./pages/BookDetailPage";
+ import BooksPage from "./pages/BooksPage";
++import ErrataPage from "./pages/ErrataPage";
++import ForbiddenPage from "./pages/ForbiddenPage";
++import HistoryPage from "./pages/HistoryPage";
+ import LoginPage from "./pages/LoginPage";
+ import PrintingsPage from "./pages/PrintingsPage";
++import ReprintWorkbenchPage from "./pages/ReprintWorkbenchPage";
++import ReprintsPage from "./pages/ReprintsPage";
+ 
+ function TopBar() {
+   const { user, logout } = useAuth();
+@@ -19,7 +24,7 @@ function TopBar() {
+         <Link to="/printings" data-testid="nav-printings">印次</Link>
+       </nav>
+       <div className="identity">
+-        <span>
++        <span data-testid="current-user">
+           {user.displayName}（{ROLE_LABELS[user.role] ?? user.role}）
+         </span>
+         <button
+@@ -54,6 +59,20 @@ function RequireAuth({ children }: { children: ReactNode }) {
+   return <Shell>{children}</Shell>;
+ }
+ 
++function RequireRole({ roles, children }: { roles: string[]; children: ReactNode }) {
++  const { user, loading } = useAuth();
++  if (loading) return <div className="page-loading">正在加载…</div>;
++  if (!user) return <Navigate to="/login" replace />;
++  if (!roles.includes(user.role)) {
++    return (
++      <Shell>
++        <ForbiddenPage />
++      </Shell>
++    );
++  }
++  return <Shell>{children}</Shell>;
++}
++
+ export default function App() {
+   return (
+     <AuthProvider>
+@@ -62,7 +81,11 @@ export default function App() {
+           <Route path="/login" element={<LoginPage />} />
+           <Route path="/books" element={<RequireAuth><BooksPage /></RequireAuth>} />
+           <Route path="/books/:bookId" element={<RequireAuth><BookDetailPage /></RequireAuth>} />
++          <Route path="/books/:bookId/errata" element={<RequireRole roles={["editor"]}><ErrataPage /></RequireRole>} />
++          <Route path="/books/:bookId/reprints" element={<RequireRole roles={["chief"]}><ReprintsPage /></RequireRole>} />
++          <Route path="/books/:bookId/history" element={<RequireAuth><HistoryPage /></RequireAuth>} />
+           <Route path="/printings" element={<RequireAuth><PrintingsPage /></RequireAuth>} />
++          <Route path="/reprints/:printingId" element={<RequireRole roles={["editor", "chief"]}><ReprintWorkbenchPage /></RequireRole>} />
+           <Route path="/" element={<Navigate to="/books" replace />} />
+           <Route path="*" element={<Navigate to="/books" replace />} />
+         </Routes>
+diff --git a/frontend/src/lib/errata.test.ts b/frontend/src/lib/errata.test.ts
+new file mode 100644
+index 0000000..43a2cc9
+--- /dev/null
++++ b/frontend/src/lib/errata.test.ts
+@@ -0,0 +1,25 @@
++import { describe, expect, it } from "vitest";
++
++import { buildErrataQuery, ERRATA_CATEGORY_LABELS, ERRATA_STATUS_LABELS } from "./errata";
++
++describe("buildErrataQuery", () => {
++  it("omits empty filters", () => {
++    expect(buildErrataQuery({})).toBe("");
++    expect(buildErrataQuery({ status: "", category: "", pageNo: "  " })).toBe("");
++  });
++
++  it("serializes status, category, page number and paging", () => {
++    expect(buildErrataQuery({ status: "pending", category: "fact", pageNo: " 12 ", page: 2, pageSize: 50 })).toBe(
++      "?status=pending&category=fact&pageNo=12&page=2&pageSize=50",
++    );
++  });
++});
++
++describe("labels", () => {
++  it("covers all categories and statuses", () => {
++    expect(Object.keys(ERRATA_CATEGORY_LABELS)).toEqual(["typo", "fact", "layout", "other"]);
++    expect(ERRATA_STATUS_LABELS.pending).toBe("待核");
++    expect(ERRATA_STATUS_LABELS.accepted).toBe("已采");
++    expect(ERRATA_STATUS_LABELS.rejected).toBe("不采");
++  });
++});
+diff --git a/frontend/src/lib/errata.ts b/frontend/src/lib/errata.ts
+new file mode 100644
+index 0000000..3a24db1
+--- /dev/null
++++ b/frontend/src/lib/errata.ts
+@@ -0,0 +1,89 @@
++export interface Erratum {
++  id: number;
++  bookId: number;
++  pageNo: number;
++  lineNo: number;
++  oldText: string;
++  newText: string;
++  category: string;
++  note: string;
++  status: string;
++  rejectReason: string | null;
++  createdBy: string | null;
++  reviewedBy: string | null;
++  reviewedAt: string | null;
++  createdAt: string;
++  appliedAt: string | null;
++  appliedInPrintingId: number | null;
++}
++
++export const ERRATA_CATEGORIES = ["typo", "fact", "layout", "other"] as const;
++
++export const ERRATA_CATEGORY_LABELS: Record<string, string> = {
++  typo: "错字",
++  fact: "事实",
++  layout: "版式",
++  other: "其他",
++};
++
++export const ERRATA_STATUS_LABELS: Record<string, string> = {
++  pending: "待核",
++  accepted: "已采",
++  rejected: "不采",
++};
++
++export interface ErrataFilters {
++  status?: string;
++  category?: string;
++  pageNo?: string;
++  page?: number;
++  pageSize?: number;
++}
++
++export function buildErrataQuery(filters: ErrataFilters): string {
++  const params = new URLSearchParams();
++  if (filters.status) params.set("status", filters.status);
++  if (filters.category) params.set("category", filters.category);
++  if (filters.pageNo && filters.pageNo.trim()) params.set("pageNo", filters.pageNo.trim());
++  if (filters.page) params.set("page", String(filters.page));
++  if (filters.pageSize) params.set("pageSize", String(filters.pageSize));
++  const query = params.toString();
++  return query ? `?${query}` : "";
++}
++
++export interface ErrataPageResponse {
++  items: Erratum[];
++  total: number;
++  page: number;
++  pageSize: number;
++  counts: { pending: number; accepted: number; rejected: number };
++}
++
++export interface PrintingRef {
++  id: number;
++  bookId: number;
++  printingNo: number;
++  pages: number;
++  trimSize: string;
++  paper: string;
++  status: string;
++  lockedAt: string | null;
++  createdAt: string;
++  version?: number;
++  basePrintingId?: number | null;
++}
++
++export interface ReprintDetail {
++  printing: PrintingRef;
++  book: { id: number; title: string } | null;
++  locked: boolean;
++  previous: { printingId: number; printingNo: number; status: string; lockedAt: string | null } | null;
++  stats: { appliedInPrevious: number; appliedInDraft: number; pending: number; rejected: number };
++  applied: Erratum[];
++}
++
++export interface HistoryResponse {
++  book: { id: number; title: string; author: string; isbn: string; category: string; createdAt: string };
++  printings: Array<PrintingRef & { errata: Erratum[] }>;
++  rejected: Erratum[];
++}
+diff --git a/frontend/src/pages/BookDetailPage.tsx b/frontend/src/pages/BookDetailPage.tsx
+index e67e446..463af67 100644
+--- a/frontend/src/pages/BookDetailPage.tsx
++++ b/frontend/src/pages/BookDetailPage.tsx
+@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
+ import { Link, useParams } from "react-router-dom";
+ 
+ import { request } from "../api";
++import { useAuth } from "../auth";
+ import type { Book } from "../lib/books";
+ import { formatDateTime } from "../lib/format";
+ import { PRINTING_STATUS_LABELS, type Printing } from "../lib/printings";
+ 
+ export default function BookDetailPage() {
+   const { bookId } = useParams();
++  const { user } = useAuth();
+   const [book, setBook] = useState<Book | null>(null);
+   const [printings, setPrintings] = useState<Printing[]>([]);
+   const [error, setError] = useState("");
+@@ -40,7 +42,18 @@ export default function BookDetailPage() {
+       <div className="breadcrumb">
+         <Link to="/books">书目</Link> / {book.title}
+       </div>
+-      <h1 data-testid="book-title">{book.title}</h1>
++      <div className="panel-head">
++        <h1 data-testid="book-title">{book.title}</h1>
++        <div className="actions">
++          {user?.role === "editor" ? (
++            <Link className="button secondary" to={`/books/${book.id}/errata`} data-testid="link-errata">勘误采编</Link>
++          ) : null}
++          {user?.role === "chief" ? (
++            <Link className="button secondary" to={`/books/${book.id}/reprints`} data-testid="link-reprints">重印管理</Link>
++          ) : null}
++          <Link className="button secondary" to={`/books/${book.id}/history`} data-testid="link-history">历史与拒绝理由</Link>
++        </div>
++      </div>
+       <dl className="meta-grid">
+         <div><dt>作者</dt><dd>{book.author}</dd></div>
+         <div><dt>ISBN</dt><dd>{book.isbn}</dd></div>
+@@ -57,6 +70,7 @@ export default function BookDetailPage() {
+             <th>纸张</th>
+             <th>状态</th>
+             <th>锁定时间</th>
++            <th></th>
+           </tr>
+         </thead>
+         <tbody>
+@@ -68,6 +82,13 @@ export default function BookDetailPage() {
+               <td>{printing.paper}</td>
+               <td>{PRINTING_STATUS_LABELS[printing.status] ?? printing.status}</td>
+               <td>{formatDateTime(printing.lockedAt)}</td>
++              <td>
++                {printing.status === "draft" ? (
++                  <Link to={`/reprints/${printing.id}`} data-testid={`printing-workbench-${printing.id}`}>重印工作台</Link>
++                ) : (
++                  <Link to={`/books/${book.id}/history`} data-testid={`printing-history-${printing.id}`}>查看历史</Link>
++                )}
++              </td>
+             </tr>
+           ))}
+         </tbody>
+diff --git a/frontend/src/pages/ErrataPage.tsx b/frontend/src/pages/ErrataPage.tsx
+new file mode 100644
+index 0000000..5a0b29b
+--- /dev/null
++++ b/frontend/src/pages/ErrataPage.tsx
+@@ -0,0 +1,275 @@
++import { useCallback, useEffect, useState, type FormEvent } from "react";
++import { Link, useParams } from "react-router-dom";
++
++import { ApiError, request } from "../api";
++import { useAuth } from "../auth";
++import type { Book } from "../lib/books";
++import {
++  buildErrataQuery,
++  ERRATA_CATEGORIES,
++  ERRATA_CATEGORY_LABELS,
++  ERRATA_STATUS_LABELS,
++  type ErrataPageResponse,
++  type Erratum,
++} from "../lib/errata";
++import { formatDateTime } from "../lib/format";
++
++const PAGE_SIZE = 20;
++
++function describeError(error: unknown): string {
++  if (error instanceof ApiError) {
++    const code = error.message;
++    if (code === "forbidden") return "当前账号无权执行该操作";
++    if (code === "invalid_transition") return "该勘误已被处理，请刷新后再看";
++    return `操作失败（${code}）`;
++  }
++  return "操作失败，请稍后再试";
++}
++
++export default function ErrataPage() {
++  const { bookId } = useParams();
++  const { user } = useAuth();
++  const canEdit = user?.role === "editor";
++  const [book, setBook] = useState<Book | null>(null);
++  const [data, setData] = useState<ErrataPageResponse | null>(null);
++  const [status, setStatus] = useState("");
++  const [category, setCategory] = useState("");
++  const [pageNo, setPageNo] = useState("");
++  const [page, setPage] = useState(1);
++  const [error, setError] = useState("");
++  const [message, setMessage] = useState("");
++  const [rejectingId, setRejectingId] = useState<number | null>(null);
++  const [rejectReason, setRejectReason] = useState("");
++  const [form, setForm] = useState({
++    pageNo: "",
++    lineNo: "",
++    oldText: "",
++    newText: "",
++    category: "typo",
++    note: "",
++  });
++
++  const load = useCallback(async () => {
++    try {
++      const query = buildErrataQuery({ status, category, pageNo, page, pageSize: PAGE_SIZE });
++      const result = await request<ErrataPageResponse>(`/api/books/${bookId}/errata${query}`);
++      setData(result);
++      setError("");
++    } catch (err) {
++      setError(describeError(err));
++    }
++  }, [bookId, status, category, pageNo, page]);
++
++  useEffect(() => {
++    request<Book>(`/api/books/${bookId}`)
++      .then(setBook)
++      .catch(() => setError("书目加载失败"));
++  }, [bookId]);
++
++  useEffect(() => {
++    void load();
++  }, [load]);
++
++  const submit = async (event: FormEvent) => {
++    event.preventDefault();
++    setMessage("");
++    setError("");
++    try {
++      await request<Erratum>(`/api/books/${bookId}/errata`, {
++        method: "POST",
++        body: JSON.stringify({
++          pageNo: Number(form.pageNo),
++          lineNo: Number(form.lineNo),
++          oldText: form.oldText,
++          newText: form.newText,
++          category: form.category,
++          note: form.note,
++        }),
++      });
++      setForm({ pageNo: "", lineNo: "", oldText: "", newText: "", category: form.category, note: "" });
++      setMessage("已录入，状态：待核");
++      setPage(1);
++      await load();
++    } catch (err) {
++      setError(describeError(err));
++    }
++  };
++
++  const accept = async (id: number) => {
++    setMessage("");
++    try {
++      await request<Erratum>(`/api/errata/${id}/accept`, { method: "POST" });
++      setMessage("已采纳");
++      await load();
++    } catch (err) {
++      setError(describeError(err));
++      await load();
++    }
++  };
++
++  const reject = async (id: number) => {
++    setMessage("");
++    if (!rejectReason.trim()) {
++      setError("请填写不采纳的理由");
++      return;
++    }
++    try {
++      await request<Erratum>(`/api/errata/${id}/reject`, {
++        method: "POST",
++        body: JSON.stringify({ reason: rejectReason }),
++      });
++      setMessage("已记录不采纳及理由");
++      setRejectingId(null);
++      setRejectReason("");
++      await load();
++    } catch (err) {
++      setError(describeError(err));
++      await load();
++    }
++  };
++
++  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
++
++  return (
++    <section className="panel" data-testid="errata-page">
++      <div className="breadcrumb">
++        <Link to="/books">书目</Link> / <Link to={`/books/${bookId}`}>{book?.title ?? `书目 #${bookId}`}</Link> / 勘误
++      </div>
++      <div className="panel-head">
++        <h1>勘误采编 · {book?.title ?? ""}</h1>
++        <div className="actions">
++          <Link className="button secondary" to={`/books/${bookId}/history`} data-testid="link-history">历史与拒绝理由</Link>
++        </div>
++      </div>
++
++      {error ? <p className="error" data-testid="errata-error">{error}</p> : null}
++      {message ? <p className="notice" data-testid="errata-message">{message}</p> : null}
++
++      {data ? (
++        <div className="stats" data-testid="errata-counts">
++          <div className="stat"><div className="label">待核</div><div className="value" data-testid="errata-count-pending">{data.counts.pending}</div></div>
++          <div className="stat"><div className="label">已采</div><div className="value" data-testid="errata-count-accepted">{data.counts.accepted}</div></div>
++          <div className="stat"><div className="label">不采</div><div className="value" data-testid="errata-count-rejected">{data.counts.rejected}</div></div>
++        </div>
++      ) : null}
++
++      {canEdit ? (
++        <form className="form-grid" data-testid="errata-form" onSubmit={submit}>
++          <label>页码
++            <input data-testid="errata-page-no" type="number" min={1} value={form.pageNo} onChange={(e) => setForm({ ...form, pageNo: e.target.value })} required />
++          </label>
++          <label>行号
++            <input data-testid="errata-line-no" type="number" min={1} value={form.lineNo} onChange={(e) => setForm({ ...form, lineNo: e.target.value })} required />
++          </label>
++          <label>类别
++            <select data-testid="errata-category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
++              {ERRATA_CATEGORIES.map((item) => (
++                <option key={item} value={item}>{ERRATA_CATEGORY_LABELS[item]}</option>
++              ))}
++            </select>
++          </label>
++          <label className="wide">原文
++            <textarea data-testid="errata-old-text" rows={2} value={form.oldText} onChange={(e) => setForm({ ...form, oldText: e.target.value })} required />
++          </label>
++          <label className="wide">改文
++            <textarea data-testid="errata-new-text" rows={2} value={form.newText} onChange={(e) => setForm({ ...form, newText: e.target.value })} required />
++          </label>
++          <label className="wide">备注
++            <input data-testid="errata-note" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
++          </label>
++          <div className="actions wide">
++            <button type="submit" data-testid="errata-submit">录入勘误</button>
++          </div>
++        </form>
++      ) : null}
++
++      <div className="filters">
++        <label>状态
++          <select data-testid="errata-filter-status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
++            <option value="">全部状态</option>
++            <option value="pending">待核</option>
++            <option value="accepted">已采</option>
++            <option value="rejected">不采</option>
++          </select>
++        </label>
++        <label>类别
++          <select data-testid="errata-filter-category" value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
++            <option value="">全部类别</option>
++            {ERRATA_CATEGORIES.map((item) => (
++              <option key={item} value={item}>{ERRATA_CATEGORY_LABELS[item]}</option>
++            ))}
++          </select>
++        </label>
++        <label>页码
++          <input data-testid="errata-filter-page" type="number" min={1} value={pageNo} onChange={(e) => { setPageNo(e.target.value); setPage(1); }} />
++        </label>
++        <span className="muted" data-testid="errata-total">共 {data?.total ?? 0} 条</span>
++      </div>
++
++      <table className="data-table" data-testid="errata-list">
++        <thead>
++          <tr>
++            <th>页/行</th>
++            <th>原文 → 改文</th>
++            <th>类别</th>
++            <th>状态</th>
++            <th>审核 / 并入</th>
++            <th></th>
++          </tr>
++        </thead>
++        <tbody>
++          {(data?.items ?? []).map((item) => (
++            <tr key={item.id} data-testid={`errata-row-${item.id}`}>
++              <td>p.{item.pageNo} / l.{item.lineNo}</td>
++              <td>
++                <div>{item.oldText}</div>
++                <div>→ {item.newText}</div>
++                {item.note ? <div className="muted">备注：{item.note}</div> : null}
++              </td>
++              <td>{ERRATA_CATEGORY_LABELS[item.category] ?? item.category}</td>
++              <td><span className="pill" data-testid={`errata-status-${item.id}`}>{ERRATA_STATUS_LABELS[item.status] ?? item.status}</span></td>
++              <td>
++                {item.status === "rejected" ? (
++                  <div data-testid={`errata-reject-reason-text-${item.id}`}>不采纳理由：{item.rejectReason ?? ""}</div>
++                ) : null}
++                {item.status === "accepted" ? (
++                  <div data-testid={`errata-applied-${item.id}`}>
++                    {item.appliedInPrintingId ? `已并入印次 #${item.appliedInPrintingId}` : "未并入任何印次"}
++                  </div>
++                ) : null}
++                {item.reviewedBy ? <div className="muted">{item.reviewedBy} · {formatDateTime(item.reviewedAt)}</div> : null}
++              </td>
++              <td>
++                {canEdit && item.status === "pending" ? (
++                  <div className="actions">
++                    <button type="button" data-testid={`errata-accept-${item.id}`} onClick={() => void accept(item.id)}>采纳</button>
++                    <button type="button" className="secondary" data-testid={`errata-reject-${item.id}`} onClick={() => { setRejectingId(item.id); setRejectReason(""); }}>不采纳</button>
++                    {rejectingId === item.id ? (
++                      <div className="reject-box">
++                        <input
++                          data-testid={`errata-reject-reason-${item.id}`}
++                          value={rejectReason}
++                          onChange={(e) => setRejectReason(e.target.value)}
++                        />
++                        <button type="button" data-testid={`errata-reject-confirm-${item.id}`} onClick={() => void reject(item.id)}>确认不采纳</button>
++                      </div>
++                    ) : null}
++                  </div>
++                ) : null}
++              </td>
++            </tr>
++          ))}
++          {data && data.items.length === 0 ? (
++            <tr><td colSpan={6} className="muted">没有符合条件的勘误</td></tr>
++          ) : null}
++        </tbody>
++      </table>
++
++      <div className="pager">
++        <button type="button" className="secondary" data-testid="errata-prev-page" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>上一页</button>
++        <span className="muted" data-testid="errata-page-info">第 {page} / {totalPages} 页</span>
++        <button type="button" className="secondary" data-testid="errata-next-page" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>下一页</button>
++      </div>
++    </section>
++  );
++}
+diff --git a/frontend/src/pages/ForbiddenPage.tsx b/frontend/src/pages/ForbiddenPage.tsx
+new file mode 100644
+index 0000000..d90ff09
+--- /dev/null
++++ b/frontend/src/pages/ForbiddenPage.tsx
+@@ -0,0 +1,8 @@
++export default function ForbiddenPage() {
++  return (
++    <section className="panel" data-testid="forbidden">
++      <h1>无权限访问此页面</h1>
++      <p className="muted">当前账号的角色不能使用该功能，请联系主编调整分工。</p>
++    </section>
++  );
++}
+diff --git a/frontend/src/pages/HistoryPage.tsx b/frontend/src/pages/HistoryPage.tsx
+new file mode 100644
+index 0000000..67d780d
+--- /dev/null
++++ b/frontend/src/pages/HistoryPage.tsx
+@@ -0,0 +1,83 @@
++import { useEffect, useState } from "react";
++import { Link, useParams } from "react-router-dom";
++
++import { ApiError, request } from "../api";
++import { ERRATA_CATEGORY_LABELS, type HistoryResponse } from "../lib/errata";
++import { formatDateTime } from "../lib/format";
++import { PRINTING_STATUS_LABELS } from "../lib/printings";
++
++export default function HistoryPage() {
++  const { bookId } = useParams();
++  const [data, setData] = useState<HistoryResponse | null>(null);
++  const [error, setError] = useState("");
++
++  useEffect(() => {
++    request<HistoryResponse>(`/api/books/${bookId}/history`)
++      .then((result) => {
++        setData(result);
++        setError("");
++      })
++      .catch((err) => setError(err instanceof ApiError ? `历史加载失败（${err.message}）` : "历史加载失败"));
++  }, [bookId]);
++
++  if (error) return <p className="error" data-testid="history-error">{error}</p>;
++  if (!data) return <div className="page-loading">正在加载…</div>;
++
++  return (
++    <section className="panel" data-testid="history-page">
++      <div className="breadcrumb">
++        <Link to="/books">书目</Link> / <Link to={`/books/${bookId}`}>{data.book.title}</Link> / 历史与拒绝理由
++      </div>
++      <h1 data-testid="history-title">{data.book.title} · 历史与拒绝理由</h1>
++      <p className="muted">已付印与草稿印次的并入结果、勘误与不采纳理由均保留可查，只读。</p>
++
++      <h2>印次与已并入勘误</h2>
++      <div data-testid="history-printings">
++        {data.printings.map((printing) => (
++          <div key={printing.id} className="history-block" data-testid={`history-printing-${printing.id}`}>
++            <h3>
++              第 {printing.printingNo} 次印次（{PRINTING_STATUS_LABELS[printing.status] ?? printing.status}）
++              <span className="muted"> · {printing.pages} 页 / {printing.trimSize} / {printing.paper}</span>
++              {printing.lockedAt ? <span className="muted"> · 锁定于 {formatDateTime(printing.lockedAt)}</span> : null}
++            </h3>
++            <table className="data-table">
++              <thead>
++                <tr><th>页/行</th><th>原文 → 改文</th><th>类别</th><th>并入时间</th></tr>
++              </thead>
++              <tbody>
++                {printing.errata.map((item) => (
++                  <tr key={item.id} data-testid={`history-errata-${item.id}`}>
++                    <td>p.{item.pageNo} / l.{item.lineNo}</td>
++                    <td><div>{item.oldText}</div><div>→ {item.newText}</div></td>
++                    <td>{ERRATA_CATEGORY_LABELS[item.category] ?? item.category}</td>
++                    <td>{formatDateTime(item.appliedAt)}</td>
++                  </tr>
++                ))}
++                {printing.errata.length === 0 ? <tr><td colSpan={4} className="muted">该印次暂无已并入勘误</td></tr> : null}
++              </tbody>
++            </table>
++          </div>
++        ))}
++      </div>
++
++      <h2>不采纳的勘误与理由（{data.rejected.length}）</h2>
++      <table className="data-table" data-testid="history-rejected">
++        <thead>
++          <tr><th>页/行</th><th>原文 → 改文</th><th>类别</th><th>不采纳理由</th><th>审核</th></tr>
++        </thead>
++        <tbody>
++          {data.rejected.map((item) => (
++            <tr key={item.id} data-testid={`history-rejected-${item.id}`}>
++              <td>p.{item.pageNo} / l.{item.lineNo}</td>
++              <td><div>{item.oldText}</div><div>→ {item.newText}</div></td>
++              <td>{ERRATA_CATEGORY_LABELS[item.category] ?? item.category}</td>
++              <td data-testid={`history-rejected-reason-${item.id}`}>{item.rejectReason ?? ""}</td>
++              <td>{item.reviewedBy ?? ""} · {formatDateTime(item.reviewedAt)}</td>
++            </tr>
++          ))}
++          {data.rejected.length === 0 ? <tr><td colSpan={5} className="muted">暂无已拒勘误</td></tr> : null}
++        </tbody>
++      </table>
++    </section>
++  );
++}
+diff --git a/frontend/src/pages/PrintingsPage.tsx b/frontend/src/pages/PrintingsPage.tsx
+index b9b4671..727b5b5 100644
+--- a/frontend/src/pages/PrintingsPage.tsx
++++ b/frontend/src/pages/PrintingsPage.tsx
+@@ -1,4 +1,5 @@
+ import { useEffect, useState } from "react";
++import { Link } from "react-router-dom";
+ 
+ import { request } from "../api";
+ import { formatDateTime } from "../lib/format";
+@@ -52,6 +53,7 @@ export default function PrintingsPage() {
+             <th>纸张</th>
+             <th>状态</th>
+             <th>创建时间</th>
++            <th></th>
+           </tr>
+         </thead>
+         <tbody>
+@@ -64,6 +66,11 @@ export default function PrintingsPage() {
+               <td>{printing.paper}</td>
+               <td>{PRINTING_STATUS_LABELS[printing.status] ?? printing.status}</td>
+               <td>{formatDateTime(printing.createdAt)}</td>
++              <td>
++                <Link to={`/reprints/${printing.id}`} data-testid={`printings-workbench-${printing.id}`}>
++                  {printing.status === "locked" ? "查看" : "重印工作台"}
++                </Link>
++              </td>
+             </tr>
+           ))}
+         </tbody>
+diff --git a/frontend/src/pages/ReprintWorkbenchPage.tsx b/frontend/src/pages/ReprintWorkbenchPage.tsx
+new file mode 100644
+index 0000000..5765106
+--- /dev/null
++++ b/frontend/src/pages/ReprintWorkbenchPage.tsx
+@@ -0,0 +1,291 @@
++import { useCallback, useEffect, useMemo, useState } from "react";
++import { Link, useParams } from "react-router-dom";
++
++import { ApiError, request } from "../api";
++import { useAuth } from "../auth";
++import {
++  ERRATA_CATEGORIES,
++  ERRATA_CATEGORY_LABELS,
++  ERRATA_STATUS_LABELS,
++  type Erratum,
++  type ReprintDetail,
++  type PrintingRef,
++} from "../lib/errata";
++import { formatDateTime } from "../lib/format";
++
++const PAGE_SIZE = 20;
++
++function newIdempotencyKey(): string {
++  const random = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
++  return `wb-${random}`;
++}
++
++function describeApplyError(error: unknown): string {
++  if (!(error instanceof ApiError)) return "并入失败，请稍后再试";
++  const code = error.message;
++  const detail = error.detail as { currentVersion?: number } | null;
++  if (code === "version_conflict") {
++    return `版本冲突：草稿已被他人更新${detail && typeof detail.currentVersion === "number" ? `（最新版本 ${detail.currentVersion}）` : ""}，已刷新，请确认后重试`;
++  }
++  if (code === "errata_not_applicable") return "冲突：所选勘误已不可并入（可能已被并入其他印次或状态已变），已刷新候选列表";
++  if (code === "printing_locked") return "该印次已锁定，只读，不能再并入；请新建下一印次草稿";
++  if (code === "idempotency_conflict") return "幂等键与本次请求内容不一致，请重新发起操作";
++  if (code === "forbidden") return "当前账号无权并入勘误";
++  return `并入失败（${code}）`;
++}
++
++export default function ReprintWorkbenchPage() {
++  const { printingId } = useParams();
++  const { user } = useAuth();
++  const isEditor = user?.role === "editor";
++  const isChief = user?.role === "chief";
++  const [detail, setDetail] = useState<ReprintDetail | null>(null);
++  const [candidates, setCandidates] = useState<Erratum[]>([]);
++  const [candidateTotal, setCandidateTotal] = useState(0);
++  const [category, setCategory] = useState("");
++  const [pageNo, setPageNo] = useState("");
++  const [page, setPage] = useState(1);
++  const [selected, setSelected] = useState<Set<number>>(new Set());
++  const [error, setError] = useState("");
++  const [message, setMessage] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  const detailQuery = useCallback(async () => {
++    const path = `/api/reprints/${printingId}`;
++    const data = await request<ReprintDetail>(path);
++    setDetail(data);
++    return data;
++  }, [printingId]);
++
++  const candidateQuery = useCallback(async () => {
++    const params = new URLSearchParams();
++    if (category) params.set("category", category);
++    if (pageNo.trim()) params.set("pageNo", pageNo.trim());
++    params.set("page", String(page));
++    params.set("pageSize", String(PAGE_SIZE));
++    const data = await request<{ items: Erratum[]; total: number }>(`/api/reprints/${printingId}/candidates?${params.toString()}`);
++    setCandidates(data.items);
++    setCandidateTotal(data.total);
++  }, [printingId, category, pageNo, page]);
++
++  const refreshAll = useCallback(async () => {
++    try {
++      await detailQuery();
++      setError("");
++    } catch (err) {
++      setError(err instanceof ApiError ? `重印详情加载失败（${err.message}）` : "重印详情加载失败");
++    }
++  }, [detailQuery]);
++
++  useEffect(() => {
++    void refreshAll();
++  }, [refreshAll]);
++
++  useEffect(() => {
++    candidateQuery()
++      .then(() => setError(""))
++      .catch((err) => {
++        if (err instanceof ApiError && err.status !== 403) setError(`候选勘误加载失败（${err.message}）`);
++      });
++  }, [candidateQuery]);
++
++  const locked = detail?.locked ?? false;
++  const version = detail?.printing.version ?? 1;
++  const totalPages = Math.max(1, Math.ceil(candidateTotal / PAGE_SIZE));
++
++  const apply = async (ids: number[]) => {
++    if (ids.length === 0) return;
++    setBusy(true);
++    setMessage("");
++    try {
++      const result = await request<{ version: number; appliedCount: number }>(`/api/reprints/${printingId}/apply`, {
++        method: "POST",
++        headers: { "Idempotency-Key": newIdempotencyKey() },
++        body: JSON.stringify({ errataIds: ids, version }),
++      });
++      setMessage(`已并入 ${result.appliedCount} 条，草稿版本升至 ${result.version}`);
++      setSelected(new Set());
++      await refreshAll();
++      await candidateQuery();
++    } catch (err) {
++      setError(describeApplyError(err));
++      setSelected(new Set());
++      try {
++        await refreshAll();
++        await candidateQuery();
++      } catch {
++        // keep the original error visible
++      }
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const lock = async () => {
++    setBusy(true);
++    setMessage("");
++    try {
++      const lockedPrinting = await request<PrintingRef>(`/api/printings/${printingId}/lock`, {
++        method: "POST",
++        body: JSON.stringify({ version }),
++      });
++      setMessage(`已锁定第 ${lockedPrinting.printingNo} 次印次，基线只读`);
++      await refreshAll();
++      await candidateQuery();
++    } catch (err) {
++      if (err instanceof ApiError) {
++        if (err.message === "version_conflict") {
++          setError("版本冲突：草稿已被他人更新，已刷新为最新草稿，请确认后重试");
++        } else if (err.message === "already_locked") {
++          setError("该印次已被另一位主编锁定，已刷新");
++        } else if (err.message === "duplicate_printing_number") {
++          setError("同一书目存在重号印次，请先处理重号后再锁定");
++        } else {
++          setError(`锁定失败（${err.message}）`);
++        }
++      } else {
++        setError("锁定失败，请稍后再试");
++      }
++      try {
++        await refreshAll();
++      } catch {
++        // keep the original error visible
++      }
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const toggle = (id: number) => {
++    setSelected((prev) => {
++      const next = new Set(prev);
++      if (next.has(id)) next.delete(id);
++      else next.add(id);
++      return next;
++    });
++  };
++
++  const selectedIds = useMemo(() => Array.from(selected), [selected]);
++
++  if (!detail) {
++    return (
++      <section className="panel">
++        {error ? <p className="error" data-testid="reprint-error">{error}</p> : <div className="page-loading">正在加载…</div>}
++      </section>
++    );
++  }
++
++  return (
++    <section className="panel" data-testid="reprint-workbench">
++      <div className="breadcrumb">
++        <Link to="/books">书目</Link> / <Link to={`/books/${detail.printing.bookId}`}>{detail.book?.title ?? `书目 #${detail.printing.bookId}`}</Link> / 重印工作台
++      </div>
++      <div className="panel-head">
++        <h1 data-testid="reprint-title">
++          {detail.book?.title ?? ""} · 第 {detail.printing.printingNo} 次印次 <span className="pill">{locked ? "已锁定" : "草稿"}</span>
++        </h1>
++        <div className="actions">
++          <span className="pill" data-testid="reprint-version">版本 {version}</span>
++          {locked ? <span className="pill" data-testid="reprint-locked">已锁定 · 只读</span> : null}
++          <Link className="button secondary" to={`/books/${detail.printing.bookId}/history`} data-testid="link-history">历史与拒绝理由</Link>
++        </div>
++      </div>
++
++      {error ? <p className="error" data-testid="reprint-error">{error}</p> : null}
++      {message ? <p className="notice" data-testid="reprint-message">{message}</p> : null}
++
++      <div className="stats">
++        <div className="stat"><div className="label">上一印次已并入</div><div className="value" data-testid="reprint-stat-applied-previous">{detail.stats.appliedInPrevious}</div></div>
++        <div className="stat"><div className="label">本稿已并入</div><div className="value" data-testid="reprint-stat-applied-draft">{detail.stats.appliedInDraft}</div></div>
++        <div className="stat"><div className="label">待并入</div><div className="value" data-testid="reprint-stat-pending">{detail.stats.pending}</div></div>
++        <div className="stat"><div className="label">已拒</div><div className="value" data-testid="reprint-stat-rejected">{detail.stats.rejected}</div></div>
++      </div>
++      <p className="muted" data-testid="reprint-previous">
++        {detail.previous ? `版式基线：第 ${detail.previous.printingNo} 次印次（#${detail.previous.printingId}）` : "没有上一印次"}
++        {detail.printing.pages ? ` · ${detail.printing.pages} 页 / ${detail.printing.trimSize} / ${detail.printing.paper}` : ""}
++      </p>
++
++      <h2>已并入本稿（{detail.applied.length}）</h2>
++      <table className="data-table" data-testid="reprint-applied-list">
++        <thead>
++          <tr><th>页/行</th><th>改文</th><th>类别</th><th>并入时间</th></tr>
++        </thead>
++        <tbody>
++          {detail.applied.map((item) => (
++            <tr key={item.id} data-testid={`reprint-applied-${item.id}`}>
++              <td>p.{item.pageNo} / l.{item.lineNo}</td>
++              <td>{item.newText}</td>
++              <td>{ERRATA_CATEGORY_LABELS[item.category] ?? item.category}</td>
++              <td>{formatDateTime(item.appliedAt)}</td>
++            </tr>
++          ))}
++          {detail.applied.length === 0 ? <tr><td colSpan={4} className="muted">本稿尚未并入勘误</td></tr> : null}
++        </tbody>
++      </table>
++
++      <h2>待并入的已采勘误（{candidateTotal}）</h2>
++      <div className="filters">
++        <label>类别
++          <select data-testid="reprint-filter-category" value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
++            <option value="">全部类别</option>
++            {ERRATA_CATEGORIES.map((item) => (
++              <option key={item} value={item}>{ERRATA_CATEGORY_LABELS[item]}</option>
++            ))}
++          </select>
++        </label>
++        <label>页码
++          <input data-testid="reprint-filter-page" type="number" min={1} value={pageNo} onChange={(e) => { setPageNo(e.target.value); setPage(1); }} />
++        </label>
++        <span className="muted" data-testid="reprint-candidates-total">共 {candidateTotal} 条</span>
++      </div>
++      {!locked && isEditor ? (
++        <div className="actions" style={{ marginBottom: 12 }}>
++          <button type="button" data-testid="reprint-apply-selected" disabled={busy || selectedIds.length === 0} onClick={() => void apply(selectedIds)}>
++            并入所选（{selectedIds.length}）
++          </button>
++        </div>
++      ) : null}
++      <table className="data-table" data-testid="reprint-candidates">
++        <thead>
++          <tr><th></th><th>页/行</th><th>原文 → 改文</th><th>类别</th><th>状态</th><th></th></tr>
++        </thead>
++        <tbody>
++          {candidates.map((item) => (
++            <tr key={item.id} data-testid={`reprint-candidate-${item.id}`}>
++              <td>
++                {!locked && isEditor ? (
++                  <input type="checkbox" data-testid={`reprint-select-${item.id}`} checked={selected.has(item.id)} onChange={() => toggle(item.id)} aria-label={`选择勘误 ${item.id}`} />
++                ) : null}
++              </td>
++              <td>p.{item.pageNo} / l.{item.lineNo}</td>
++              <td>
++                <div>{item.oldText}</div>
++                <div>→ {item.newText}</div>
++              </td>
++              <td>{ERRATA_CATEGORY_LABELS[item.category] ?? item.category}</td>
++              <td>{ERRATA_STATUS_LABELS[item.status] ?? item.status}</td>
++              <td>
++                {!locked && isEditor ? (
++                  <button type="button" className="secondary" data-testid={`reprint-apply-${item.id}`} disabled={busy} onClick={() => void apply([item.id])}>一键并入</button>
++                ) : null}
++              </td>
++            </tr>
++          ))}
++          {candidates.length === 0 ? <tr><td colSpan={6} className="muted">没有可并入的已采勘误</td></tr> : null}
++        </tbody>
++      </table>
++      <div className="pager">
++        <button type="button" className="secondary" data-testid="reprint-prev-page" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>上一页</button>
++        <span className="muted" data-testid="reprint-page-info">第 {page} / {totalPages} 页</span>
++        <button type="button" className="secondary" data-testid="reprint-next-page" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>下一页</button>
++      </div>
++
++      {isChief && !locked ? (
++        <div className="actions" style={{ marginTop: 20 }}>
++          <button type="button" data-testid="reprint-lock" disabled={busy} onClick={() => void lock()}>锁定本印次</button>
++        </div>
++      ) : null}
++      {!isChief && !locked ? <p className="muted" data-testid="reprint-lock-hint">锁定印次由主编操作</p> : null}
++    </section>
++  );
++}
+diff --git a/frontend/src/pages/ReprintsPage.tsx b/frontend/src/pages/ReprintsPage.tsx
+new file mode 100644
+index 0000000..646906c
+--- /dev/null
++++ b/frontend/src/pages/ReprintsPage.tsx
+@@ -0,0 +1,100 @@
++import { useCallback, useEffect, useState } from "react";
++import { Link, useNavigate, useParams } from "react-router-dom";
++
++import { ApiError, request } from "../api";
++import type { Book } from "../lib/books";
++import { ERRATA_CATEGORY_LABELS, type PrintingRef } from "../lib/errata";
++import { formatDateTime } from "../lib/format";
++import { PRINTING_STATUS_LABELS } from "../lib/printings";
++
++export default function ReprintsPage() {
++  const { bookId } = useParams();
++  const navigate = useNavigate();
++  const [book, setBook] = useState<Book | null>(null);
++  const [printings, setPrintings] = useState<PrintingRef[]>([]);
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  const load = useCallback(async () => {
++    try {
++      const [bookData, printingData] = await Promise.all([
++        request<Book>(`/api/books/${bookId}`),
++        request<{ items: PrintingRef[]; total: number }>(`/api/printings?bookId=${bookId}`),
++      ]);
++      setBook(bookData);
++      setPrintings([...printingData.items].sort((a, b) => b.printingNo - a.printingNo || b.id - a.id));
++      setError("");
++    } catch (err) {
++      setError(err instanceof ApiError ? `加载失败（${err.message}）` : "加载失败");
++    }
++  }, [bookId]);
++
++  useEffect(() => {
++    void load();
++  }, [load]);
++
++  const createReprint = async () => {
++    setBusy(true);
++    setError("");
++    try {
++      const created = await request<PrintingRef>(`/api/books/${bookId}/reprints`, { method: "POST" });
++      navigate(`/reprints/${created.id}`);
++    } catch (err) {
++      if (err instanceof ApiError) {
++        setError(err.message === "no_printing" ? "该书还没有任何印次，无法复制版式基线" : `新建重印草稿失败（${err.message}）`);
++      } else {
++        setError("新建重印草稿失败");
++      }
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  return (
++    <section className="panel" data-testid="reprints-page">
++      <div className="breadcrumb">
++        <Link to="/books">书目</Link> / <Link to={`/books/${bookId}`}>{book?.title ?? `书目 #${bookId}`}</Link> / 重印管理
++      </div>
++      <div className="panel-head">
++        <h1>重印管理 · {book?.title ?? ""}</h1>
++        <div className="actions">
++          <button type="button" data-testid="reprint-create" disabled={busy} onClick={() => void createReprint()}>新建重印草稿</button>
++          <Link className="button secondary" to={`/books/${bookId}/history`} data-testid="link-history">历史与拒绝理由</Link>
++        </div>
++      </div>
++      {error ? <p className="error" data-testid="reprints-error">{error}</p> : null}
++      <table className="data-table" data-testid="reprints-list">
++        <thead>
++          <tr>
++            <th>印次</th>
++            <th>页数</th>
++            <th>开本</th>
++            <th>纸张</th>
++            <th>状态</th>
++            <th>创建时间</th>
++            <th></th>
++          </tr>
++        </thead>
++        <tbody>
++          {printings.map((printing) => (
++            <tr key={printing.id} data-testid={`reprints-row-${printing.id}`}>
++              <td>第 {printing.printingNo} 次</td>
++              <td>{printing.pages}</td>
++              <td>{printing.trimSize}</td>
++              <td>{printing.paper}</td>
++              <td>{PRINTING_STATUS_LABELS[printing.status] ?? printing.status}</td>
++              <td>{formatDateTime(printing.createdAt)}</td>
++              <td>
++                <Link to={`/reprints/${printing.id}`} data-testid={`reprints-open-${printing.id}`}>
++                  {printing.status === "locked" ? "查看" : "进入重印工作台"}
++                </Link>
++              </td>
++            </tr>
++          ))}
++        </tbody>
++      </table>
++      <p className="muted">重印草稿复制最新印次的版式基线（页数、开本、纸张）；旧印次与已并入勘误保持只读。</p>
++      <p className="muted">类别口径：{Object.entries(ERRATA_CATEGORY_LABELS).map(([key, label]) => `${key}=${label}`).join("、")}</p>
++    </section>
++  );
++}
+diff --git a/frontend/src/styles.css b/frontend/src/styles.css
+index 4fe83fb..5afe331 100644
+--- a/frontend/src/styles.css
++++ b/frontend/src/styles.css
+@@ -139,3 +139,21 @@ button.secondary, a.button.secondary {
+ .stat .label { font-size: 12px; color: var(--muted); }
+ .stat .value { font-size: 20px; font-weight: 600; }
+ .inline-input { display: flex; flex-direction: row; align-items: center; gap: 6px; }
++.form-grid {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 12px;
++  margin: 16px 0 20px;
++  padding: 16px;
++  border: 1px dashed var(--line);
++  border-radius: 6px;
++  background: #fbf7ef;
++}
++
++.form-grid .wide { grid-column: 1 / -1; }
++
++.reject-box { display: flex; gap: 6px; align-items: center; }
++.pager { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
++.history-block { border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 16px; }
++.history-block h3 { font-size: 15px; margin: 12px 0 8px; }
++

@@ -1,0 +1,25 @@
+﻿============================= test session starts =============================
+collecting ... collected 20 items
+
+tests/test_r1_errata.py::test_unauthenticated_requests_are_rejected PASSED [  5%]
+tests/test_r1_errata.py::test_login_me_and_logout PASSED                 [ 10%]
+tests/test_r1_errata.py::test_create_errata_and_listing PASSED           [ 15%]
+tests/test_r1_errata.py::test_create_errata_validation PASSED            [ 20%]
+tests/test_r1_errata.py::test_errata_filters_and_pagination PASSED       [ 25%]
+tests/test_r1_errata.py::test_accept_and_reject_flow PASSED              [ 30%]
+tests/test_r1_errata.py::test_reject_requires_reason_and_keeps_history PASSED [ 35%]
+tests/test_r2_reprints.py::test_reprint_detail_stats_and_candidates PASSED [ 40%]
+tests/test_r2_reprints.py::test_create_reprint_copies_latest_baseline PASSED [ 45%]
+tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history PASSED [ 50%]
+tests/test_r2_reprints.py::test_apply_validation_and_atomicity PASSED    [ 55%]
+tests/test_r2_reprints.py::test_idempotent_replay_conflict_and_persistence PASSED [ 60%]
+tests/test_r2_reprints.py::test_legacy_endpoints_remain_backward_compatible PASSED [ 65%]
+tests/test_r3_concurrency.py::test_roles_are_enforced_by_the_api PASSED  [ 70%]
+tests/test_r3_concurrency.py::test_concurrent_apply_of_same_errata_only_once_succeeds PASSED [ 75%]
+tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes PASSED [ 80%]
+tests/test_r3_concurrency.py::test_lock_rechecks_duplicate_numbers_and_requires_version PASSED [ 85%]
+tests/test_volume.py::test_thousand_errata_listing_pagination_and_counts PASSED [ 90%]
+tests/test_volume.py::test_thousand_errata_candidates_and_workbench PASSED [ 95%]
+tests/test_volume.py::test_new_errata_added_above_thousand PASSED        [100%]
+
+======================= 20 passed in 204.56s (0:03:24) ========================

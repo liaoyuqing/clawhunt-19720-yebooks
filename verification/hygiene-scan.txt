@@ -1,0 +1,6 @@
+hygiene scan (repository + delivery text/assets)
+scanner: conservative local scan; patterns = platform key, GitHub token, bearer header, loopback hostnames, IPv4 literals, 40-hex ids, template residue words, Windows drive paths
+
+
+files_scanned=103 findings=0
+HYGIENE PASS

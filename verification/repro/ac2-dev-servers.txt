@@ -1,0 +1,7 @@
+﻿dev server smoke test (reference solution)
+seed_cli --reset -> {"books":3,"categories":3,"errata":18,"lockedPrintings":2,"printings":6,"users":4}
+services_ready=True
+uvicorn GET /api/health -> status=200 body={"status":"ok"}
+vite dev GET / -> status=200 contains_title_tag=True contains_meta_charset=True content_length=631
+vite dev GET /api/health (proxy) -> status=200 body={"status":"ok"}
+vite dev GET /login -> status=200 has_root_div=True

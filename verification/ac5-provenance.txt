@@ -1,0 +1,30 @@
+来源、授权与唯一性核对（AC5）
+================================
+
+1. 逐文件来源与许可
+   - provenance/FILE-SOURCES.csv：仓库内每个文本/代码/文档/数据文件一行（path, author, origin, license, bytes）。
+   - 许可划分：workspace/、solution/solution.patch、verifier/、tools/ 为 MIT；task/、provenance/（除 licenses/）、verification/、根 README 与种子数据 default.json 为 CC BY 4.0。
+   - provenance/licenses/MIT.txt 与 provenance/licenses/CC-BY-4.0.txt 为许可证全文；CC BY 4.0 法律文本取自 Creative Commons 官方 legalcode（creativecommons.org/licenses/by/4.0/legalcode.txt，18653 字节），MIT 为标准文本。
+
+2. 作者与来源
+   - 全部产物（任务书、三轮需求、契约、初始工程、种子数据、参考解、验收器、隐藏种子、文档）为本次交付原创，详见 provenance/SOURCES.md。
+   - 未复制任何第三方项目代码、书籍、图片、字体或数据集；界面仅用系统字体栈。
+
+3. 合成性与无敏感数据
+   - 默认种子：3 本虚构书（潮汐观测手记 / 纸上的微光 / 风筝与算术）、3 个类别、6 个印次（2 已锁定）、18 条合成勘误、4 个演示账号；书名、人名、ISBN 样式编号、勘误文本与日期均为虚构。
+   - 验收器隐藏种子：书目 101–103、印次 201–206、勘误 301–318；卷册：书目 201、印次 401、勘误 1001–2000。
+   - 演示口令 yebooks-demo 为虚构本地口令；仓库不含任何平台密钥、GitHub 令牌、认证请求头、真实用户数据或隐私。
+
+4. 授权范围
+   - provenance/AUTHORIZATION.md 明示：许可用于 AI 模型训练、评测、基准构建、改写与再分发；代码/测试 MIT，文档/数据 CC BY 4.0（保留署名与许可文本）。
+
+5. 与既往题的唯一性对照（对象 / 路由 / 夹具指纹）
+   - 扫描范围：delivery/solutions/*.md（除本单 19720*）、delivery/work/*/{README.md,REVIEW.md,REQUIREMENT.md}（除 19720）、delivery/work/*/repo 下的 README.md、task/**/*.md、task/*.md、docs/**/*.md、instruction.md。
+   - 扫描文件数：566；指纹词 15 个：页间书局、yebooks、yebooks_session、潮汐观测手记、纸上的微光、风筝与算术、雾中灯塔、织巢鸟的冬天、河流拐弯的地方、/api/reprints、/api/errata、印次基线、appliedInPrintingId、basePrintingId、reprint-workbench。
+   - 命中：0（每个指纹词命中数均为 0）。
+   - 结论：本包的对象名、会话 Cookie 名、路由前缀与夹具编号未与既往已交付题包重复。
+
+6. 关联文件
+   - provenance/README.md、AUTHORIZATION.md、SOURCES.md、DEPENDENCIES.md、FILE-SOURCES.csv、licenses/
+   - verification/hygiene-scan.txt（仓库与交付文本的密钥/地址/散列/残留词/盘符路径扫描）
+

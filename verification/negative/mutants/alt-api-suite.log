@@ -1,0 +1,4 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests -q --no-header -p no:cacheprovider
+# elapsed=179.2s exit=0
+
+....................                                                     [100%]

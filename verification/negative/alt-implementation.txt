@@ -1,0 +1,66 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe <verifier>\run.py --app <variant-app> --skip-install
+# exit=0
+
+app: <variant-app>
+backend python: <work>\workspace\yebooks\backend\.venv\Scripts\python.exe
+
+$ cmd /c npm run build
+
+> yebooks-console@1.0.0 build
+> tsc --noEmit && vite build
+
+vite v5.4.11 building for production...
+transforming...
+✓ 49 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.40 kB │ gzip:  0.31 kB
+dist/assets/index-BSmk2kP-.css    3.53 kB │ gzip:  1.20 kB
+dist/assets/index-DjbXB6yH.js   197.21 kB │ gzip: 62.01 kB
+✓ built in 1.22s
+[frontend build] exit=0
+
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests -q
+....................                                                     [100%]
+[pytest api] exit=0
+
+$ node <verifier>\node_modules\@playwright\test\cli.js test --grep-invert @volume
+{"books":3,"categories":3,"errata":18,"lockedPrintings":2,"printings":6,"users":4}
+
+Running 5 tests using 1 worker
+
+  ok 1 ui\errata.spec.ts:11:3 › errata collection (default seed) › editor records errata, accepts one, rejects another with a reason and filters (3.4s)
+  ok 2 ui\errata.spec.ts:79:3 › errata collection (default seed) › non-editor roles cannot open the errata editor route (2.4s)
+  ok 3 ui\legacy.spec.ts:6:3 › legacy pages › unauthenticated visitor is sent to login (991ms)
+  ok 4 ui\legacy.spec.ts:14:3 › legacy pages › editor browses, filters, exports and opens book detail (2.3s)
+  ok 5 ui\workflow.spec.ts:6:3 › reprint workflow across roles (default seed) › chief creates and locks a reprint, editor applies errata, history keeps rejections (6.0s)
+
+  5 passed (35.3s)
+[playwright ui] exit=0
+
+$ node <verifier>\node_modules\@playwright\test\cli.js test --grep @volume
+<verifier>\.runtime\volume-dataset.json
+{"books":1,"categories":3,"errata":1000,"lockedPrintings":0,"printings":1,"users":4}
+
+Running 2 tests using 1 worker
+
+  ok 1 ui\volume.spec.ts:6:3 › volume dataset @volume › @volume 1000 errata list paginates with one request per page (9.5s)
+  ok 2 ui\volume.spec.ts:51:3 › volume dataset @volume › @volume 1000 errata candidates paginate with one request per page (3.8s)
+
+  2 passed (55.2s)
+[playwright volume] exit=0
+
+VERIFIER api exit=0 ui exit=0 volume exit=0
+npm warn Unknown env config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, initial publishing schema
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_reprints, reprints, idempotency and lock audit
+(node:31476) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node.EXE --trace-warnings ...` to show where the warning was created)
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, initial publishing schema
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_reprints, reprints, idempotency and lock audit
+(node:4700) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node.EXE --trace-warnings ...` to show where the warning was created)

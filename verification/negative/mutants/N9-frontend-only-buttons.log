@@ -1,0 +1,28 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r3_concurrency.py::test_roles_are_enforced_by_the_api -q --no-header -p no:cacheprovider
+# elapsed=10.0s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+_____________________ test_roles_are_enforced_by_the_api ______________________
+
+make_server = <function make_server.<locals>._make at 0x000001AC85FFA3E0>
+
+    def test_roles_are_enforced_by_the_api(make_server):
+        server = make_server("hidden")
+        editor = server.client()
+        chief = server.client()
+        ops = server.client()
+        try:
+            login(editor, "editor1")
+            login(chief, "chief")
+            login(ops, "printops")
+            errata_body = {"pageNo": 5, "lineNo": 1, "oldText": "原文", "newText": "改文", "category": "typo"}
+>           assert ops.post("/api/books/101/errata", json=errata_body).status_code == 403
+E           AssertionError: assert 201 == 403
+E            +  where 201 = <Response [201 Created]>.status_code
+E            +    where <Response [201 Created]> = post('/api/books/101/errata', json={'category': 'typo', 'lineNo': 1, 'newText': '改文', 'oldText': '原文', ...})
+E            +      where post = <httpx.Client object at 0x000001AC85FDFF50>.post
+
+tests\test_r3_concurrency.py:17: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r3_concurrency.py::test_roles_are_enforced_by_the_api - Ass...

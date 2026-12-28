@@ -1,0 +1,56 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r2_reprints.py::test_idempotent_replay_conflict_and_persistence -q --no-header -p no:cacheprovider
+# elapsed=16.7s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+_______________ test_idempotent_replay_conflict_and_persistence _______________
+
+make_server = <function make_server.<locals>._make at 0x00000282A1779BC0>
+
+    def test_idempotent_replay_conflict_and_persistence(make_server):
+        server = make_server("hidden")
+        client = server.client()
+        try:
+            login(client, "editor1")
+            original = apply_errata(client, 202, [303, 304], 1, "idem-key-1")
+            assert original.status_code == 200, original.text
+            original_body = original.json()
+            assert original_body["version"] == 2
+            replay = apply_errata(client, 202, [303, 304], 1, "idem-key-1")
+            assert replay.status_code == 200, replay.text
+            assert replay.json() == original_body
+            detail = client.get("/api/reprints/202").json()
+            assert detail["printing"]["version"] == 2
+            assert detail["stats"]["appliedInDraft"] == 2
+            different_body = apply_errata(client, 202, [303], 1, "idem-key-1")
+            assert different_body.status_code == 409 and detail_code(different_body) == "idempotency_conflict"
+            different_body_two = apply_errata(client, 202, [303, 304], 2, "idem-key-1")
+            assert different_body_two.status_code == 409 and detail_code(different_body_two) == "idempotency_conflict"
+            stale_new_key = apply_errata(client, 202, [303, 304], 1, "idem-key-2")
+            assert stale_new_key.status_code == 409
+            assert detail_code(stale_new_key) == "version_conflict"
+            assert detail_body(stale_new_key).get("currentVersion") == 2
+            already_applied = apply_errata(client, 202, [304], 2, "idem-key-3")
+            assert already_applied.status_code == 409 and detail_code(already_applied) == "errata_not_applicable"
+            third = apply_errata(client, 202, [308], 2, "idem-key-4")
+            assert third.status_code == 200, third.text
+            assert third.json()["version"] == 3
+            replay_after_progress = apply_errata(client, 202, [303, 304], 1, "idem-key-1")
+            assert replay_after_progress.status_code == 200
+            assert replay_after_progress.json() == original_body
+            final = client.get("/api/reprints/202").json()
+            assert final["printing"]["version"] == 3
+            assert [item["id"] for item in final["applied"]] == [303, 304, 308]
+            persisted = apply_errata(client, 202, [317], 3, "idem-key-5")
+            assert persisted.status_code == 200, persisted.text
+            persisted_body = persisted.json()
+            server.restart()
+            replay_after_restart = apply_errata(client, 202, [317], 3, "idem-key-5")
+>           assert replay_after_restart.status_code == 200, replay_after_restart.text
+E           AssertionError: {"detail":{"code":"version_conflict","currentVersion":4}}
+E           assert 409 == 200
+E            +  where 409 = <Response [409 Conflict]>.status_code
+
+tests\test_r2_reprints.py:269: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r2_reprints.py::test_idempotent_replay_conflict_and_persistence

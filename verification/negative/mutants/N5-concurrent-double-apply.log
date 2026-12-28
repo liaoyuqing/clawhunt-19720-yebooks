@@ -1,0 +1,25 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r3_concurrency.py::test_concurrent_apply_of_same_errata_only_once_succeeds -q --no-header -p no:cacheprovider
+# elapsed=12.1s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+___________ test_concurrent_apply_of_same_errata_only_once_succeeds ___________
+
+make_server = <function make_server.<locals>._make at 0x000002252172A3E0>
+
+    def test_concurrent_apply_of_same_errata_only_once_succeeds(make_server):
+        server = make_server("hidden")
+        try:
+            for errata_id, expected_version in ((303, 1), (304, 2)):
+                results = _race_apply(server, errata_id, expected_version)
+                statuses = sorted(item[1] for item in results)
+>               assert statuses == [200, 409], f"expected one success and one conflict, got {results}"
+E               AssertionError: expected one success and one conflict, got [('editor1', 200, {'printingId': 202, 'printingNo': 2, 'version': 2, 'appliedCount': 1, 'applied': [{'id': 303, 'bookId': 101, 'pageNo': 12, 'lineNo': 3, 'oldText': '守塔人每天记录潮位两次', 'newText': '守塔人每天记录潮位三次', 'category': 'fact', 'note': '', 'status': 'accepted', 'rejectReason': None, 'createdBy': 'editor1', 'reviewedBy': 'editor2', 'reviewedAt': '2026-02-10T08:00:00Z', 'createdAt': '2026-02-10T08:00:00Z', 'appliedAt': '2026-12-28T19:25:01.247881Z', 'appliedInPrintingId': 202}], 'appliedAt': '2026-12-28T19:25:01.247881Z'}), ('editor2', 200, {'printingId': 202, 'printingNo': 2, 'version': 2, 'appliedCount': 1, 'applied': [{'id': 303, 'bookId': 101, 'pageNo': 12, 'lineNo': 3, 'oldText': '守塔人每天记录潮位两次', 'newText': '守塔人每天记录潮位三次', 'category': 'fact', 'note': '', 'status': 'accepted', 'rejectReason': None, 'createdBy': 'editor1', 'reviewedBy': 'editor2', 'reviewedAt': '2026-02-10T08:00:00Z', 'createdAt': '2026-02-10T08:00:00Z', 'appliedAt': '2026-12-28T19:25:01.010053Z', 'appliedInPrintingId': 202}], 'appliedAt': '2026-12-28T19:25:01.010053Z'})]
+E               assert [200, 200] == [200, 409]
+E                 
+E                 At index 1 diff: 200 != 409
+E                 Use -v to get more diff
+
+tests\test_r3_concurrency.py:71: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r3_concurrency.py::test_concurrent_apply_of_same_errata_only_once_succeeds

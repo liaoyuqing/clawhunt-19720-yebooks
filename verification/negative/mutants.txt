@@ -1,0 +1,59 @@
+AC4 negative controls: defect variants applied to the reference solution
+Each variant changes exactly one behavior on a fresh copy of workspace/yebooks + solution.patch;
+the verifier pytest target for that behavior is run with the backend venv python.
+Expected: every variant FAILS (exit != 0) and the verifier PASSES (exit == 0) on the reference and on the alternative implementation.
+
+variant | defect injected | verifier target | exit | verdict
+--- | --- | --- | --- | ---
+N1-reapply-locked | 把已付印（已锁定）印次里已并入的勘误重新并入新草稿 | tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history | 1 | CAUGHT (good)
+N2-legacy-field | 旧 /api/books 字段 category 改名为 genre（破坏向后兼容） | tests/test_r2_reprints.py::test_legacy_endpoints_remain_backward_compatible | 1 | CAUGHT (good)
+N3-mask-reason | 列表/历史序列化时把拒绝理由改写为空 | tests/test_r1_errata.py::test_accept_and_reject_flow | 1 | CAUGHT (good)
+N4-memory-idempotency | 幂等记录只放进程内 dict，不持久化（重启后丢失） | tests/test_r2_reprints.py::test_idempotent_replay_conflict_and_persistence | 1 | CAUGHT (good)
+N5-concurrent-double-apply | 去掉版本检查、允许重复并入并拉大竞态窗口：并发并入同一勘误两次都成功 | tests/test_r3_concurrency.py::test_concurrent_apply_of_same_errata_only_once_succeeds | 1 | CAUGHT (good)
+N6-shared-draft-errata | 两草稿可以共用同一勘误（并入时不检查其是否已属于其他印次） | tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history | 1 | CAUGHT (good)
+N7-concurrent-double-lock | 锁定不检查已锁状态与版本、无条件更新：并发双锁都成功 | tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes | 1 | CAUGHT (good)
+N8-write-after-lock | 已锁定印次仍允许并入（apply 不检查 locked） | tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes | 1 | CAUGHT (good)
+N9-frontend-only-buttons | 只在前端藏按钮：后端去掉 require_roles，任何登录角色都能写 | tests/test_r3_concurrency.py::test_roles_are_enforced_by_the_api | 1 | CAUGHT (good)
+N10-stale-version-overwrite | 过期版本仍可并入成功（忽略请求里的 version，按当前版本处理） | tests/test_r2_reprints.py::test_apply_validation_and_atomicity | 1 | CAUGHT (good)
+
+alternative correct implementation | 另一正确实现：去掉 BEGIN IMMEDIATE，改用进程内互斥锁串行化 apply 与 lock | tests (full API suite) | 0 | PASS (good)
+  full run.py result: see verification/negative/alt-implementation.txt (VERIFIER api exit=0 ui exit=0 volume exit=0)
+
+initial workspace (reverse control) | untouched starter workspace | full run.py | exit=1 | FAIL as expected
+  see verification/negative/starter-verifier.txt (pytest 19 failed / 1 passed; Playwright 3 failed / 2 passed; volume skipped; VERIFIER api exit=1 ui exit=1 volume exit=skipped)
+
+per-mutant failure excerpts (raw pytest output is in verification/negative/mutants/N*.log):
+  N1-reapply-locked: FAILED tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history
+  N2-legacy-field: FAILED tests/test_r2_reprints.py::test_legacy_endpoints_remain_backward_compatible
+  N3-mask-reason: FAILED tests/test_r1_errata.py::test_accept_and_reject_flow - AssertionError:...
+  N4-memory-idempotency: FAILED tests/test_r2_reprints.py::test_idempotent_replay_conflict_and_persistence
+  N5-concurrent-double-apply: FAILED tests/test_r3_concurrency.py::test_concurrent_apply_of_same_errata_only_once_succeeds
+  N6-shared-draft-errata: FAILED tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history
+  N7-concurrent-double-lock: FAILED tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes
+  N8-write-after-lock: FAILED tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes
+  N9-frontend-only-buttons: FAILED tests/test_r3_concurrency.py::test_roles_are_enforced_by_the_api - Ass...
+  N10-stale-version-overwrite: FAILED tests/test_r2_reprints.py::test_apply_validation_and_atomicity - asser...
+
+raw harness console output:
+  ﻿N1-reapply-locked: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history
+  N2-legacy-field: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r2_reprints.py::test_legacy_endpoints_remain_backward_compatible
+  N3-mask-reason: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r1_errata.py::test_accept_and_reject_flow - AssertionError:...
+  N4-memory-idempotency: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r2_reprints.py::test_idempotent_replay_conflict_and_persistence
+  N5-concurrent-double-apply: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r3_concurrency.py::test_concurrent_apply_of_same_errata_only_once_succeeds
+  N6-shared-draft-errata: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history
+  N7-concurrent-double-lock: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes
+  N8-write-after-lock: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes
+  N9-frontend-only-buttons: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r3_concurrency.py::test_roles_are_enforced_by_the_api - Ass...
+  N10-stale-version-overwrite: exit=1 -> CAUGHT (good)
+     FAILED tests/test_r2_reprints.py::test_apply_validation_and_atomicity - asser...
+  alt-lock-serialization (API suite): exit=0 -> PASS (good)
+

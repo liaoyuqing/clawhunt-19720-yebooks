@@ -1,0 +1,33 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r2_reprints.py::test_legacy_endpoints_remain_backward_compatible -q --no-header -p no:cacheprovider
+# elapsed=12.3s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+______________ test_legacy_endpoints_remain_backward_compatible _______________
+
+make_server = <function make_server.<locals>._make at 0x000002D2CB2C9BC0>
+
+    def test_legacy_endpoints_remain_backward_compatible(make_server):
+        server = make_server("hidden")
+        editor = server.client()
+        ops = server.client()
+        try:
+            login(editor, "editor1")
+            login(ops, "printops")
+            assert apply_errata(editor, 202, [303], 1, "compat-apply").status_code == 200
+            books = ops.get("/api/books")
+            assert books.status_code == 200
+            books_body = books.json()
+            assert books_body["total"] == 3
+            assert books_body["page"] == 1 and books_body["pageSize"] == 20
+            required = {"id", "title", "author", "isbn", "category", "createdAt"}
+            for item in books_body["items"]:
+>               assert required <= set(item.keys())
+E               AssertionError: assert {'author', 'c...sbn', 'title'} <= {'author', 'c...sbn', 'title'}
+E                 
+E                 Extra items in the left set:
+E                 'category'
+
+tests\test_r2_reprints.py:293: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r2_reprints.py::test_legacy_endpoints_remain_backward_compatible

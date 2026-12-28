@@ -1,0 +1,24 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes -q --no-header -p no:cacheprovider
+# elapsed=10.7s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+_________ test_concurrent_double_lock_only_once_succeeds_and_freezes __________
+
+make_server = <function make_server.<locals>._make at 0x000001A24A18A3E0>
+
+    def test_concurrent_double_lock_only_once_succeeds_and_freezes(make_server):
+        server = make_server("hidden")
+        try:
+            results = _race_lock(server, 1)
+            statuses = sorted(item[1] for item in results)
+>           assert statuses == [200, 409], f"expected one success and one conflict, got {results}"
+E           AssertionError: expected one success and one conflict, got [('chief', 200, {'id': 202, 'bookId': 101, 'printingNo': 2, 'pages': 256, 'trimSize': '148x210', 'paper': '胶版纸', 'status': 'locked', 'lockedAt': '2026-12-28T19:25:23.974718Z', 'createdAt': '2026-02-02T09:00:00Z', 'version': 3, 'basePrintingId': 201}), ('chief2', 200, {'id': 202, 'bookId': 101, 'printingNo': 2, 'pages': 256, 'trimSize': '148x210', 'paper': '胶版纸', 'status': 'locked', 'lockedAt': '2026-12-28T19:25:23.716423Z', 'createdAt': '2026-02-02T09:00:00Z', 'version': 2, 'basePrintingId': 201})]
+E           assert [200, 200] == [200, 409]
+E             
+E             At index 1 diff: 200 != 409
+E             Use -v to get more diff
+
+tests\test_r3_concurrency.py:123: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes

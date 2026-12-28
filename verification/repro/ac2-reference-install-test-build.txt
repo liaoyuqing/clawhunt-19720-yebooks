@@ -1,0 +1,94 @@
+﻿
+===== git apply solution/solution.patch =====
+apply --check EXIT=0
+<repo>/solution/solution.patch:120: new blank line at EOF.
++
+<repo>/solution/solution.patch:833: new blank line at EOF.
++
+<repo>/solution/solution.patch:1923: new blank line at EOF.
++
+warning: 3 lines add whitespace errors.
+apply EXIT=0
+
+===== alembic upgrade head (0002) =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_reprints, reprints, idempotency and lock audit
+EXIT=0
+
+===== seed reset #1 =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m app.seed_cli --reset
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, initial publishing schema
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_reprints, reprints, idempotency and lock audit
+{"books":3,"categories":3,"errata":18,"lockedPrintings":2,"printings":6,"users":4}
+EXIT=0
+
+===== seed reset #2 =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m app.seed_cli --reset
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, initial publishing schema
+INFO  [alembic.runtime.migration] Running upgrade 0001_initial -> 0002_reprints, reprints, idempotency and lock audit
+{"books":3,"categories":3,"errata":18,"lockedPrintings":2,"printings":6,"users":4}
+EXIT=0
+
+===== legacy pytest (reference) =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest -q
+........                                                                 [100%]
+============================== warnings summary ===============================
+.venv\Lib\site-packages\starlette\testclient.py:40
+  <repo>\workspace\yebooks\backend\.venv\Lib\site-packages\starlette\testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+EXIT=0
+
+===== vitest (reference) =====
+$ npm test
+npm warn Unknown env config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> yebooks-console@1.0.0 test
+> vitest run
+
+
+ RUN  v2.1.8 <repo>/workspace/yebooks/frontend
+
+ ✓ src/lib/books.test.ts (4 tests) 8ms
+ ✓ src/lib/errata.test.ts (3 tests) 11ms
+
+ Test Files  2 passed (2)
+      Tests  7 passed (7)
+   Start at  04:04:17
+   Duration  16.57s (transform 163ms, setup 0ms, collect 210ms, tests 19ms, environment 1ms, prepare 545ms)
+
+EXIT=0
+
+===== typecheck (reference) =====
+$ npm run typecheck
+npm warn Unknown env config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> yebooks-console@1.0.0 typecheck
+> tsc --noEmit
+
+EXIT=0
+
+===== frontend build (reference) =====
+$ npm run build
+npm warn Unknown env config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> yebooks-console@1.0.0 build
+> tsc --noEmit && vite build
+
+vite v5.4.11 building for production...
+transforming...
+✓ 49 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.40 kB │ gzip:  0.31 kB
+dist/assets/index-BSmk2kP-.css    3.53 kB │ gzip:  1.20 kB
+dist/assets/index-DjbXB6yH.js   197.21 kB │ gzip: 62.01 kB
+✓ built in 2.46s
+EXIT=0

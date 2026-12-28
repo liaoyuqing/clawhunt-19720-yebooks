@@ -1,0 +1,21 @@
+# Python environments and caches
+**/.venv/
+**/__pycache__/
+*.pyc
+**/.pytest_cache/
+# Node dependencies and build output
+**/node_modules/
+workspace/yebooks/frontend/dist/
+# Local database files
+workspace/yebooks/backend/data/
+# Verifier runtime output
+verifier/.runtime/
+verifier/.ui-state.json
+verifier/test-results/
+verifier/playwright-report/
+# OS and editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+

@@ -1,0 +1,36 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r2_reprints.py::test_apply_validation_and_atomicity -q --no-header -p no:cacheprovider
+# elapsed=8.4s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+_____________________ test_apply_validation_and_atomicity _____________________
+
+make_server = <function make_server.<locals>._make at 0x0000014B90E89BC0>
+
+    def test_apply_validation_and_atomicity(make_server):
+        server = make_server("hidden")
+        client = server.client()
+        try:
+            login(client, "editor1")
+            no_key = apply_errata(client, 202, [303], 1, None)
+            assert no_key.status_code == 400 and detail_code(no_key) == "idempotency_key_required"
+            long_key = apply_errata(client, 202, [303], 1, "k" * 129)
+            assert long_key.status_code == 400 and detail_code(long_key) == "idempotency_key_too_long"
+            for body in (
+                {"errataIds": [], "version": 1},
+                {"errataIds": [303, 303], "version": 1},
+                {"errataIds": [0], "version": 1},
+                {"errataIds": [303], "version": 0},
+                {"errataIds": [303]},
+                {"version": 1},
+            ):
+                response = client.post("/api/reprints/202/apply", json=body, headers={"Idempotency-Key": "bad-body"})
+                assert response.status_code == 422, f"{body} -> {response.status_code} {response.text}"
+            stale = apply_errata(client, 202, [303], 9, "stale-version")
+>           assert stale.status_code == 409
+E           assert 200 == 409
+E            +  where 200 = <Response [200 OK]>.status_code
+
+tests\test_r2_reprints.py:199: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r2_reprints.py::test_apply_validation_and_atomicity - asser...

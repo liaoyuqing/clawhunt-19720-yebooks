@@ -1,0 +1,115 @@
+path,author,origin,license,bytes
+.gitignore,Yebooks benchmark task authors (original work),original repository documentation,CC BY 4.0,404
+LICENSE,Yebooks benchmark task authors (original work),MIT license text,MIT,1510
+provenance/AUTHORIZATION.md,Yebooks benchmark task authors (original work),original documentation,CC BY 4.0,2027
+provenance/DEPENDENCIES.md,Yebooks benchmark task authors (original work),original documentation,CC BY 4.0,2070
+provenance/licenses/CC-BY-4.0.txt,Creative Commons / SPDX standard text,provenance/licenses/CC-BY-4.0.txt,CC BY 4.0 / MIT (license texts as published),18657
+provenance/licenses/MIT.txt,Creative Commons / SPDX standard text,provenance/licenses/MIT.txt,CC BY 4.0 / MIT (license texts as published),1088
+provenance/README.md,Yebooks benchmark task authors (original work),original documentation,CC BY 4.0,900
+provenance/SOURCES.md,Yebooks benchmark task authors (original work),original documentation,CC BY 4.0,1750
+README.md,Yebooks benchmark task authors (original work),original repository documentation,CC BY 4.0,4664
+solution/README.md,Yebooks benchmark task authors (original work),original reference solution documentation,CC BY 4.0,3046
+solution/solution.patch,Yebooks benchmark task authors (original work),original reference implementation patch,MIT,76744
+task/brief.md,Yebooks benchmark task authors (original work),original task statement and contract,CC BY 4.0,4387
+task/contract.md,Yebooks benchmark task authors (original work),original task statement and contract,CC BY 4.0,19464
+task/R1.md,Yebooks benchmark task authors (original work),original task statement and contract,CC BY 4.0,1200
+task/R2.md,Yebooks benchmark task authors (original work),original task statement and contract,CC BY 4.0,1806
+task/R3.md,Yebooks benchmark task authors (original work),original task statement and contract,CC BY 4.0,2121
+task/README.md,Yebooks benchmark task authors (original work),original task statement and contract,CC BY 4.0,2283
+tools/check-package.mjs,Yebooks benchmark task authors (original work),original package self-check script,MIT,5646
+verification/ac5-provenance.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,2854
+verification/acceptance/api-pytest-verbose.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,1937
+verification/acceptance/verifier-run.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,3907
+verification/hygiene-scan.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,278
+verification/negative/alt-implementation.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,3577
+verification/negative/mutants/alt-api-suite.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,220
+verification/negative/mutants/N1-reapply-locked.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,1411
+verification/negative/mutants/N10-stale-version-overwrite.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,2014
+verification/negative/mutants/N2-legacy-field.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,1734
+verification/negative/mutants/N3-mask-reason.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,2028
+verification/negative/mutants/N4-memory-idempotency.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,3581
+verification/negative/mutants/N5-concurrent-double-apply.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,2587
+verification/negative/mutants/N6-shared-draft-errata.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,1411
+verification/negative/mutants/N7-concurrent-double-lock.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,1845
+verification/negative/mutants/N8-write-after-lock.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,2743
+verification/negative/mutants/N9-frontend-only-buttons.log,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,1624
+verification/negative/mutants-run-raw.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,1435
+verification/negative/mutants.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,5765
+verification/negative/starter-verifier.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,25281
+verification/README.md,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,3072
+verification/repro/ac1-check-package.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,442
+verification/repro/ac2-dev-servers.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,454
+verification/repro/ac2-initial-install-test-build.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,3913
+verification/repro/ac2-reference-install-test-build.txt,Yebooks benchmark task authors (original work),command-generated verification evidence,CC BY 4.0,4016
+verifier/fixtures/__init__.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,1
+verifier/fixtures/dataset.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,8168
+verifier/fixtures/make_dataset.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,719
+verifier/package-lock.json,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,1708
+verifier/package.json,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,434
+verifier/playwright.config.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,522
+verifier/pytest.ini,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,89
+verifier/README.md,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,4162
+verifier/requirements.txt,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,29
+verifier/run.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,6019
+verifier/serve.mjs,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,2972
+verifier/tests/__init__.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,1
+verifier/tests/conftest.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,4769
+verifier/tests/helpers.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,2111
+verifier/tests/test_r1_errata.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,11424
+verifier/tests/test_r2_reprints.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,19478
+verifier/tests/test_r3_concurrency.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,11077
+verifier/tests/test_volume.py,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,5187
+verifier/ui/errata.spec.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,5823
+verifier/ui/global-setup.mjs,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,4545
+verifier/ui/global-teardown.mjs,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,772
+verifier/ui/helpers.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,1118
+verifier/ui/legacy.spec.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,2397
+verifier/ui/volume.spec.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,4695
+verifier/ui/workflow.spec.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,6173
+workspace/yebooks/backend/alembic.ini,Yebooks benchmark task authors (original work),original starter code and tests,MIT,566
+workspace/yebooks/backend/app/__init__.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,42
+workspace/yebooks/backend/app/database.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,905
+workspace/yebooks/backend/app/deps.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1042
+workspace/yebooks/backend/app/main.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,410
+workspace/yebooks/backend/app/models.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,3947
+workspace/yebooks/backend/app/pagination.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,357
+workspace/yebooks/backend/app/routers/__init__.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,19
+workspace/yebooks/backend/app/routers/auth.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1671
+workspace/yebooks/backend/app/routers/books.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1622
+workspace/yebooks/backend/app/routers/categories.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,519
+workspace/yebooks/backend/app/routers/exports.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1180
+workspace/yebooks/backend/app/routers/printings.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1231
+workspace/yebooks/backend/app/schemas.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,182
+workspace/yebooks/backend/app/security.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,886
+workspace/yebooks/backend/app/seed_cli.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,4553
+workspace/yebooks/backend/app/serializers.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,810
+workspace/yebooks/backend/migrations/env.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1236
+workspace/yebooks/backend/migrations/script.py.mako,Yebooks benchmark task authors (original work),original starter code and tests,MIT,468
+workspace/yebooks/backend/migrations/versions/0001_initial.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,4291
+workspace/yebooks/backend/pytest.ini,Yebooks benchmark task authors (original work),original starter code and tests,MIT,96
+workspace/yebooks/backend/requirements-dev.txt,Yebooks benchmark task authors (original work),original starter code and tests,MIT,48
+workspace/yebooks/backend/requirements.txt,Yebooks benchmark task authors (original work),original starter code and tests,MIT,85
+workspace/yebooks/backend/seed_data/default.json,Yebooks benchmark task authors (original work),"original synthetic dataset (fictional books, printings, errata, accounts)",CC BY 4.0,12231
+workspace/yebooks/backend/tests/__init__.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1
+workspace/yebooks/backend/tests/conftest.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,911
+workspace/yebooks/backend/tests/test_books.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,3373
+workspace/yebooks/backend/tests/test_printings.py,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1451
+workspace/yebooks/frontend/index.html,Yebooks benchmark task authors (original work),original starter code and tests,MIT,318
+workspace/yebooks/frontend/package-lock.json,Yebooks benchmark task authors (original work),original starter code and tests,MIT,76367
+workspace/yebooks/frontend/package.json,Yebooks benchmark task authors (original work),original starter code and tests,MIT,603
+workspace/yebooks/frontend/src/api.ts,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1450
+workspace/yebooks/frontend/src/App.tsx,Yebooks benchmark task authors (original work),original starter code and tests,MIT,2327
+workspace/yebooks/frontend/src/auth.tsx,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1775
+workspace/yebooks/frontend/src/lib/books.test.ts,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1280
+workspace/yebooks/frontend/src/lib/books.ts,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1032
+workspace/yebooks/frontend/src/lib/format.ts,Yebooks benchmark task authors (original work),original starter code and tests,MIT,379
+workspace/yebooks/frontend/src/lib/printings.ts,Yebooks benchmark task authors (original work),original starter code and tests,MIT,314
+workspace/yebooks/frontend/src/main.tsx,Yebooks benchmark task authors (original work),original starter code and tests,MIT,252
+workspace/yebooks/frontend/src/pages/BookDetailPage.tsx,Yebooks benchmark task authors (original work),original starter code and tests,MIT,2561
+workspace/yebooks/frontend/src/pages/BooksPage.tsx,Yebooks benchmark task authors (original work),original starter code and tests,MIT,3658
+workspace/yebooks/frontend/src/pages/LoginPage.tsx,Yebooks benchmark task authors (original work),original starter code and tests,MIT,1809
+workspace/yebooks/frontend/src/pages/PrintingsPage.tsx,Yebooks benchmark task authors (original work),original starter code and tests,MIT,2382
+workspace/yebooks/frontend/src/styles.css,Yebooks benchmark task authors (original work),original starter code and tests,MIT,3683
+workspace/yebooks/frontend/tsconfig.json,Yebooks benchmark task authors (original work),original starter code and tests,MIT,416
+workspace/yebooks/frontend/vite.config.ts,Yebooks benchmark task authors (original work),original starter code and tests,MIT,480
+workspace/yebooks/README.md,Yebooks benchmark task authors (original work),original project documentation,CC BY 4.0,4719

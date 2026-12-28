@@ -1,0 +1,15 @@
+{
+  "name": "yebooks-verifier",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Independent black-box verifier for the Yebooks errata/reprint requirement-change task",
+  "scripts": {
+    "test:api": "python -m pytest tests -q",
+    "test:ui": "playwright test --grep-invert @volume",
+    "test:volume": "playwright test --grep @volume"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

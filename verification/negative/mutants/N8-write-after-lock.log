@@ -1,0 +1,48 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes -q --no-header -p no:cacheprovider
+# elapsed=14.1s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+_________ test_concurrent_double_lock_only_once_succeeds_and_freezes __________
+
+make_server = <function make_server.<locals>._make at 0x000001FC0994A3E0>
+
+    def test_concurrent_double_lock_only_once_succeeds_and_freezes(make_server):
+        server = make_server("hidden")
+        try:
+            results = _race_lock(server, 1)
+            statuses = sorted(item[1] for item in results)
+            assert statuses == [200, 409], f"expected one success and one conflict, got {results}"
+            winner = next(item for item in results if item[1] == 200)
+            loser = next(item for item in results if item[1] == 409)
+            assert winner[2]["status"] == "locked"
+            assert winner[2]["version"] == 2
+            assert winner[2]["lockedAt"]
+            loser_detail = loser[2]["detail"]
+            assert loser_detail["code"] in ("already_locked", "version_conflict"), loser[2]
+            if loser_detail["code"] == "version_conflict":
+                assert loser_detail["currentVersion"] == 2
+            editor = server.client()
+            chief = server.client()
+            ops = server.client()
+            try:
+                login(editor, "editor1")
+                login(chief, "chief")
+                login(ops, "printops")
+                locked = ops.get("/api/printings/202").json()
+                assert locked["status"] == "locked"
+                assert locked["version"] == 2
+                assert locked["lockedAt"]
+                again = chief.post("/api/printings/202/lock", json={"version": 2})
+                assert again.status_code == 409 and detail_code(again) == "already_locked"
+                write_attempt = apply_errata(editor, 202, [303], 2, "after-lock-a")
+>               assert write_attempt.status_code == 409 and detail_code(write_attempt) == "printing_locked"
+E               AssertionError: assert (409 == 409 and 'version_conflict' == 'printing_locked'
+E                +  where 409 = <Response [409 Conflict]>.status_code
+E                 
+E                 - printing_locked
+E                 + version_conflict)
+
+tests\test_r3_concurrency.py:147: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r3_concurrency.py::test_concurrent_double_lock_only_once_succeeds_and_freezes

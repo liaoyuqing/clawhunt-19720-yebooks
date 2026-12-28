@@ -1,0 +1,100 @@
+﻿
+===== python version =====
+$ py -3.12 --version
+Python 3.12.10
+EXIT=0
+
+===== create venv =====
+$ py -3.12 -m venv .venv
+EXIT=0
+
+===== pip install requirements-dev =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pip install --disable-pip-version-check -q -r requirements-dev.txt
+EXIT=0
+
+===== alembic upgrade head =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, initial publishing schema
+EXIT=0
+
+===== seed reset #1 =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m app.seed_cli --reset
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, initial publishing schema
+{"books":3,"categories":3,"errata":18,"lockedPrintings":2,"printings":6,"users":4}
+EXIT=0
+
+===== seed reset #2 =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m app.seed_cli --reset
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, initial publishing schema
+{"books":3,"categories":3,"errata":18,"lockedPrintings":2,"printings":6,"users":4}
+EXIT=0
+
+===== legacy pytest =====
+$ <repo>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest -q
+........                                                                 [100%]
+============================== warnings summary ===============================
+.venv\Lib\site-packages\starlette\testclient.py:40
+  <repo>\workspace\yebooks\backend\.venv\Lib\site-packages\starlette\testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+EXIT=0
+
+===== npm ci =====
+$ npm ci --no-audit --no-fund
+npm warn Unknown env config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+added 104 packages in 23s
+EXIT=0
+
+===== legacy vitest =====
+$ npm test
+npm warn Unknown env config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> yebooks-console@1.0.0 test
+> vitest run
+
+
+ RUN  v2.1.8 <repo>/workspace/yebooks/frontend
+
+ ✓ src/lib/books.test.ts (4 tests) 7ms
+
+ Test Files  1 passed (1)
+      Tests  4 passed (4)
+   Start at  04:02:03
+   Duration  60.07s (transform 76ms, setup 0ms, collect 74ms, tests 7ms, environment 0ms, prepare 186ms)
+
+EXIT=0
+
+===== typecheck =====
+$ npm run typecheck
+npm warn Unknown env config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> yebooks-console@1.0.0 typecheck
+> tsc --noEmit
+
+EXIT=0
+
+===== frontend build =====
+$ npm run build
+npm warn Unknown env config "minimum-release-age". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> yebooks-console@1.0.0 build
+> tsc --noEmit && vite build
+
+vite v5.4.11 building for production...
+transforming...
+✓ 43 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.40 kB │ gzip:  0.31 kB
+dist/assets/index-D4REp71e.css    3.06 kB │ gzip:  1.10 kB
+dist/assets/index-d33QImZb.js   173.89 kB │ gzip: 56.57 kB
+✓ built in 1.31s
+EXIT=0

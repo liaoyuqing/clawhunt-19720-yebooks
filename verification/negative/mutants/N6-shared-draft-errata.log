@@ -1,0 +1,25 @@
+$ <work>\workspace\yebooks\backend\.venv\Scripts\python.exe -m pytest tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history -q --no-header -p no:cacheprovider
+# elapsed=10.6s exit=1
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+________________ test_apply_single_draft_ownership_and_history ________________
+
+make_server = <function make_server.<locals>._make at 0x0000026EF0979BC0>
+
+    def test_apply_single_draft_ownership_and_history(make_server):
+        server = make_server("hidden")
+        editor = server.client()
+        chief = server.client()
+        try:
+            login(editor, "editor1")
+            login(chief, "chief")
+            reapply_locked = apply_errata(editor, 202, [301], 1, "reapply-locked")
+>           assert reapply_locked.status_code == 409, "an erratum already merged into a locked printing must not be merged again"
+E           AssertionError: an erratum already merged into a locked printing must not be merged again
+E           assert 200 == 409
+E            +  where 200 = <Response [200 OK]>.status_code
+
+tests\test_r2_reprints.py:109: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_r2_reprints.py::test_apply_single_draft_ownership_and_history
