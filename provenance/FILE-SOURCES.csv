@@ -62,7 +62,7 @@ verifier/tests/test_volume.py,Yebooks benchmark task authors (original work),"or
 verifier/ui/errata.spec.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,5823
 verifier/ui/global-setup.mjs,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,4545
 verifier/ui/global-teardown.mjs,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,772
-verifier/ui/helpers.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,1118
+verifier/ui/helpers.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,1165
 verifier/ui/legacy.spec.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,2397
 verifier/ui/volume.spec.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,4695
 verifier/ui/workflow.spec.ts,Yebooks benchmark task authors (original work),"original independent verifier, datasets and runner",MIT,6173
